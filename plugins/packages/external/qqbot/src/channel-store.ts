@@ -29,6 +29,22 @@ export class ChannelStore {
     if (!found) throw Error("Bot 尚未收到这个会话的消息");
     return found.value;
   }
+  /** Returns the account that owns one conversation id, scanning the collection once. */
+  async accountOf(channel: string, conversationId: string, accounts: string[]): Promise<string | null> {
+    if (conversationId === "" || accounts.length === 0) return null;
+    const collection = (await this.open()).collection<ChannelConversation>("conversations");
+    let after: string | null = null;
+    do {
+      const rows = await collection.list(after, 100);
+      for (const row of rows) {
+        const item = row.value;
+        if (item.channel === channel && item.conversationId === conversationId && accounts.includes(item.accountId)) return item.accountId;
+      }
+      if (rows.length < 100) break;
+      after = rows[rows.length - 1]!.key;
+    } while (true);
+    return null;
+  }
   async conversations(channel: string, accountId: string): Promise<ChannelConversation[]> {
     const collection = (await this.open()).collection<ChannelConversation>("conversations"), result: ChannelConversation[] = [];
     let after: string | null = null;

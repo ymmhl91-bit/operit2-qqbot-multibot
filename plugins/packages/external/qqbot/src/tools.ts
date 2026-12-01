@@ -318,6 +318,15 @@
             "zh": "原生引用对象 JSON：message_id 使用事件 referenceIndex（msg_idx），不是内部 Chat ID",
             "en": "Native reference JSON; message_id uses the event referenceIndex (msg_idx)"
           }
+        },
+        {
+          "name": "bot_id",
+          "type": "string",
+          "required": false,
+          "description": {
+            "zh": "指定发送使用的机器人 ID（qqbot_bots 返回）；省略时按目标会话归属自动选择",
+            "en": "Bot id to send with; auto-detected from the target conversation when omitted"
+          }
         }
       ]
     },
@@ -434,6 +443,15 @@
           "description": {
             "zh": "原生引用对象 JSON：message_id 使用事件 referenceIndex（msg_idx），不是内部 Chat ID",
             "en": "Native reference JSON; message_id uses the event referenceIndex (msg_idx)"
+          }
+        },
+        {
+          "name": "bot_id",
+          "type": "string",
+          "required": false,
+          "description": {
+            "zh": "指定发送使用的机器人 ID（qqbot_bots 返回）；省略时按目标会话归属自动选择",
+            "en": "Bot id to send with; auto-detected from the target conversation when omitted"
           }
         }
       ]
@@ -1066,9 +1084,9 @@ function sendParams(params: ToolSendParams): SendParams {
   return result;
 }
 /** Sends one C2C message through the configured QQ application. */
-export function qqbot_send_c2c_message(params: ToolSendParams & { openid: string }): Promise<Response> { return call({ action: "send_c2c", params: { ...sendParams(params), openid: params.openid } }); }
+export function qqbot_send_c2c_message(params: ToolSendParams & { openid: string; bot_id?: string }): Promise<Response> { return call({ action: "send_c2c", params: { ...sendParams(params), openid: params.openid }, ...(params.bot_id === undefined ? {} : { bot_id: params.bot_id }) }); }
 /** Sends one group message through the configured QQ application. */
-export function qqbot_send_group_message(params: ToolSendParams & { group_openid: string }): Promise<Response> { return call({ action: "send_group", params: { ...sendParams(params), group_openid: params.group_openid } }); }
+export function qqbot_send_group_message(params: ToolSendParams & { group_openid: string; bot_id?: string }): Promise<Response> { return call({ action: "send_group", params: { ...sendParams(params), group_openid: params.group_openid }, ...(params.bot_id === undefined ? {} : { bot_id: params.bot_id }) }); }
 /** Persists explicit automatic reply settings. */
 export function qqbot_auto_reply_configure(params: AutoReplyParams = {}): Promise<Response> { return call({ action: "auto_configure", params }); }
 /** Reads automatic reply state and durable conversation identities. */

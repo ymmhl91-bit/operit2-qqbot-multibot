@@ -4,7 +4,7 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.2）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.3）
 
 ### 架构: 单账号 -> 多账号
 
@@ -35,6 +35,26 @@
   - multibot.test.js: 双 Bot 隔离 / 重复 AppID 拒绝 / 按 Bot 停止与删除 / 空配置可用 / 各自开 Gateway
   - connector.test.js: accounts 列表 / 按 accountId 读状态与切换回复 / 裸 start 即开回复 / ack 不串账号
   - realconfig.test.js: 真实配置迁移校验（使用者本地自行提供路径）
+
+### 1.5.3
+
+- src/service.ts: 发送类操作按目标会话归属选账号（修 QQ 11255）
+  - 旧实现：`send_c2c` / `send_group` / `upload_media` / `send_media` / `upload_image`
+    全部落到 `select()` 的默认账号（第一个启用监听的 Bot），与目标 openid 属于谁无关
+  - 现象：同时运行多个 Bot 时，向「只属于 Bot B 的群」发消息，QQ 返回
+    `400 code 11255 请求的资源不存在(用户/群已注销)`，因为 openid 是 appId 维度的
+  - 新增 `selectByTarget(target)`：按 `conversations` 里的 `accountId` 反查归属，
+    命中则用该账号的 token 发送；目标尚未被任何账号收到时回退默认账号
+  - 显式传入 `bot_id` 时优先使用该账号，不被归属反查覆盖
+  - 11255 报错现在附带「本次使用的机器人 appId」与处理建议，不再只有 QQ 原文
+- src/channel-store.ts: 新增 `accountOf(channel, conversationId, accounts)`
+  - 单次扫描 `conversations` 集合完成反查，避免按 Bot 数量重复全表扫描
+- src/model.ts: `send_c2c` / `send_group` 请求增加可选 `bot_id`
+- src/tools.ts: `qqbot_send_c2c_message` / `qqbot_send_group_message` 新增 `bot_id` 参数
+  （工具签名与 JSON schema 同步声明）
+- tests/sendroute.test.js（新增）: 目标群属于 Bot B 时用 B 的 token 发送 / 显式 bot_id 优先 /
+  未知目标回退默认账号 / 媒体发送同样按归属 / 11255 提示包含 appId
+- manifest.json: 版本 1.5.3
 
 ### 1.5.2
 

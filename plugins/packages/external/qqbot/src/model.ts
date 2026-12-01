@@ -96,8 +96,8 @@ export type Request =
   | { action: "stop"; bot_id?: string }
   | { action: "receive"; params: ReceiveParams }
   | { action: "clear"; bot_id?: string }
-  | { action: "send_c2c"; params: SendParams & { openid: string } }
-  | { action: "send_group"; params: SendParams & { group_openid: string } }
+  | { action: "send_c2c"; params: SendParams & { openid: string }; bot_id?: string }
+  | { action: "send_group"; params: SendParams & { group_openid: string }; bot_id?: string }
   | { action: "upload_media"; scene: "c2c" | "group"; target: string; media: OutgoingMedia; bot_id?: string }
   | { action: "send_media"; scene: "c2c" | "group"; target: string; media: OutgoingMedia; params?: SendParams; bot_id?: string }
   | { action: "upload_image"; scene: "c2c" | "group"; target: string; source: string; bot_id?: string }

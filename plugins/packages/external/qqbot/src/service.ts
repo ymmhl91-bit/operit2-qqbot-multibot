@@ -649,6 +649,19 @@ class QQBotHub {
     return null;
   }
 
+  /**
+   * Picks the account that actually owns a conversation target. A group openid or a
+   * user openid only exists for the bot that received it, so sending with any other
+   * account's token fails with QQ 11255. Falls back to the default selector when no
+   * account has seen the target yet.
+   */
+  private async selectByTarget(target: string): Promise<QQBotRuntime> {
+    const accounts = this.config.bots.map(bot => bot.appId).filter(appId => appId !== "");
+    const owner = await this.sessions.accountOf("qq", target, accounts).catch(() => null);
+    const bot = owner === null ? undefined : this.config.bots.find(item => item.appId === owner);
+    return bot === undefined ? this.select() : this.runtime(bot);
+  }
+
   /** Resolves the account addressed by a channel conversation key. */
   private selectByKey(key: string): QQBotRuntime {
     const parts = JSON.parse(key) as unknown[];
@@ -840,6 +853,27 @@ class QQBotHub {
         const owner = await this.selectByChat(request.chatId);
         if (owner === null) throw Error("当前聊天不是此 QQ Bot 的会话");
         return this.project(await owner.request(request));
+      }
+      case "upload_media": case "send_media": case "upload_image": {
+        // Media uploads are bound to the account that owns the target openid.
+        const explicitMedia = botTarget(request);
+        const mediaOwner = explicitMedia !== undefined ? this.select(explicitMedia) : await this.selectByTarget(request.target);
+        return this.project(await mediaOwner.request(request));
+      }
+      case "send_c2c": case "send_group": {
+        // An openid only exists for the bot that received it: sending with another
+        // account's token makes QQ answer 11255, so route by the conversation owner.
+        const explicit = botTarget(request);
+        const owner = explicit !== undefined ? this.select(explicit)
+          : await this.selectByTarget(request.action === "send_c2c" ? request.params.openid : request.params.group_openid);
+        try { return this.project(await owner.request(request)); }
+        catch (error) {
+          // QQ answers 11255 when the openid belongs to another application. Say which
+          // account was used so the caller can pass bot_id or bind the right bot.
+          const text = error instanceof Error ? error.message : String(error);
+          if (!text.includes("11255")) throw error;
+          throw Error(`${text}｜本次使用的机器人 appId 是 ${owner.accountId}，该 openid/group_openid 不属于它；请传 bot_id 指定目标会话所属的机器人，或确认该机器人在目标群内。`);
+        }
       }
       default:
         return this.project(await this.select(targetOf(request, request.action === "receive" ? request.params.bot_id : request.action === "auto_configure" ? request.params.bot_id : botTarget(request))).request(request));
