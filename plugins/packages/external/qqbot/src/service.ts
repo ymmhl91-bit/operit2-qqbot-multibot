@@ -48,6 +48,7 @@ class QQBotRuntime {
   /** Exposes the account identity that tools and the UI address this runtime by. */
   get id(): string { return this.bot.id; }
   get accountId(): string { return this.bot.appId; }
+  get botName(): string { return this.bot.name; }
 
   /**
    * Persists through the shared root so one file holds every account.
@@ -795,6 +796,31 @@ class QQBotHub {
     return runtime.status();
   }
 
+  /**
+   * Turns a QQ send failure into an actionable message.
+   *
+   * 11255 means the openid belongs to a different application, so the hint depends
+   * on whether the caller already named a bot: telling it to "pass bot_id" when it
+   * already did is useless. 304076 means the bot has no conversation with that
+   * user at all, which no retry can fix.
+   */
+  private explainSendError(error: unknown, owner: QQBotRuntime, explicit: boolean, target: string): Error {
+    const text = error instanceof Error ? error.message : String(error);
+    if (text.includes("11255")) {
+      const who = `本次使用的机器人 appId 是 ${owner.accountId}`;
+      const advice = explicit
+        ? "调用方已指定 bot_id，说明这个 openid 属于另一个机器人：请改用收到该 openid 的那个机器人的 bot_id，或确认该机器人在目标群内。"
+        : "该 openid/group_openid 不属于当前机器人：请传 bot_id 指定目标会话所属的机器人。";
+      return Error(`${text}｜${who}，${advice}`);
+    }
+    if (text.includes("304076")) {
+      return Error(`${text}｜机器人 appId ${owner.accountId} 与目标 ${target} 之间还没有会话。`
+        + "QQ 要求先有会话才能主动发消息：请用另一个 QQ 号私聊这个机器人，或在它所在的群里 @ 它一次，"
+        + "然后用 qqbot_receive_events 传该机器人的 bot_id 读取入站事件，即可拿到可用的 openid。");
+    }
+    return error instanceof Error ? error : Error(text);
+  }
+
   /** Stops one account and forgets its configuration. */
   async remove(botId: string): Promise<string> {
     const bot = this.config.bots.find(item => item.id === botId);
@@ -882,6 +908,22 @@ class QQBotHub {
   async request(request: Request): Promise<Response> {
     switch (request.action) {
       case "bots_list": { const {status, bots} = this.statuses(); return { success: true, status, bots }; }
+      case "sessions": {
+        // Flat (bot, scene, openid) rows so a caller can address the bot that actually
+        // received the openid instead of guessing and falling back to a default one.
+        const wanted = request.bot_id === undefined ? undefined : this.select(request.bot_id).id;
+        const sessions: { bot_id: string; name: string; app_id: string; scene: string; openid: string; last_message_at: number }[] = [];
+        for (const bot of this.config.bots) {
+          if (wanted !== undefined && bot.id !== wanted) continue;
+          try {
+            const listed = await this.runtime(bot).channel({ action: "conversations" }) as ChannelResponses["conversations"];
+            for (const item of listed.conversations) sessions.push({ bot_id: bot.id, name: bot.name, app_id: bot.appId,
+              scene: item.scene, openid: item.conversationId, last_message_at: item.lastMessageAt });
+          }
+          catch (error) { console.error("[qqbot.sessions]", bot.name, error); }
+        }
+        return { success: true, sessions: sessions.sort((a, b) => b.last_message_at - a.last_message_at) } as Response;
+      }
       case "bot_add": { const status = await this.add(request.params); return { success: true, status, bots: this.statuses().bots }; }
       case "bot_update": { const status = await this.update(request.params); return { success: true, status, bots: this.statuses().bots }; }
       case "bot_remove": { await this.remove(request.bot_id); return { success: true, removed: request.bot_id, bots: this.statuses().bots, ...(this.statuses().status === undefined ? {} : { status: this.statuses().status }) }; }
@@ -903,16 +945,10 @@ class QQBotHub {
         // An openid only exists for the bot that received it: sending with another
         // account's token makes QQ answer 11255, so route by the conversation owner.
         const explicit = botTarget(request);
-        const owner = explicit !== undefined ? this.select(explicit)
-          : await this.selectByTarget(request.action === "send_c2c" ? request.params.openid : request.params.group_openid);
-        try { return this.project(await owner.request(request)); }
-        catch (error) {
-          // QQ answers 11255 when the openid belongs to another application. Say which
-          // account was used so the caller can pass bot_id or bind the right bot.
-          const text = error instanceof Error ? error.message : String(error);
-          if (!text.includes("11255")) throw error;
-          throw Error(`${text}｜本次使用的机器人 appId 是 ${owner.accountId}，该 openid/group_openid 不属于它；请传 bot_id 指定目标会话所属的机器人，或确认该机器人在目标群内。`);
-        }
+        const target = request.action === "send_c2c" ? request.params.openid : request.params.group_openid;
+        const owner = explicit !== undefined ? this.select(explicit) : await this.selectByTarget(target);
+        try { return this.project(await owner.request(request), owner); }
+        catch (error) { throw this.explainSendError(error, owner, explicit !== undefined, target); }
       }
       default:
         return this.project(await this.select(targetOf(request, request.action === "receive" ? request.params.bot_id : request.action === "auto_configure" ? request.params.bot_id : botTarget(request))).request(request));
@@ -922,11 +958,18 @@ class QQBotHub {
   /** Adds the multi-account projection to any single-account answer. */
   private projection(): { status?: Status; bots: Status[] } { return this.statuses(); }
 
-  /** Forwards one account answer while keeping the caller's payload shape intact. */
-  private project(result: AccountResponse): Response {
+  /**
+   * Forwards one account answer while keeping the caller's payload shape intact.
+   *
+   * When a send was routed automatically the caller never learns which account
+   * actually spoke, so it cannot tell a successful send from a silently rerouted
+   * one. Naming the account makes the routing observable.
+   */
+  private project(result: AccountResponse, used?: QQBotRuntime): Response {
     const {status, bots} = this.projection();
     const chosen = "status" in result ? result.status : status;
-    return { ...result, ...(chosen === undefined ? {} : { status: chosen }), bots } as Response;
+    const sentBy = used === undefined ? {} : { sentBy: { bot_id: used.id, name: used.botName, app_id: used.accountId } };
+    return { ...result, ...(chosen === undefined ? {} : { status: chosen }), ...sentBy, bots } as Response;
   }
 }
 

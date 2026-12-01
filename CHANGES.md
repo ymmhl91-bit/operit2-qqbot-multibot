@@ -4,7 +4,7 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.8）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.9）
 
 ### 架构: 单账号 -> 多账号
 
@@ -35,6 +35,18 @@
   - multibot.test.js: 双 Bot 隔离 / 重复 AppID 拒绝 / 按 Bot 停止与删除 / 空配置可用 / 各自开 Gateway
   - connector.test.js: accounts 列表 / 按 accountId 读状态与切换回复 / 裸 start 即开回复 / ack 不串账号
   - realconfig.test.js: 真实配置迁移校验（使用者本地自行提供路径）
+
+### 1.5.9
+
+- src/service.ts: 发送成功时回传 `sentBy`
+  - 旧行为：自动路由成功后调用方无从得知实际是哪个机器人发的，
+    无法区分「指定机器人发出去了」和「静默回落到默认机器人发出去了」
+  - 现在 `send_c2c` / `send_group` 的响应带 `sentBy: { bot_id, name, app_id }`，
+    显式指定与自动反查两条路径都有
+  - `QQBotRuntime` 新增 `botName` getter
+- src/model.ts: `Response` 声明 `sentBy`
+- tests/sessions.test.js: 补「成功发送回显 sentBy」与「显式指定也回显」两条断言
+- manifest.json: 版本 1.5.9
 
 ### 1.5.8
 

@@ -115,6 +115,18 @@ const lastSend = state => [...state.http].reverse().find(item => String(item.url
   assert.strictEqual(received.success, true, "receive must address a named bot without throwing");
   say("ok: receive_events accepts bot_id");
 
+  // --- a successful send must name the account that actually spoke
+  const routedOk = await service.receive({ action: "send_c2c", params: { openid: "dm-a", content: "hi" } });
+  assert.ok(routedOk.sentBy, "a successful send reports the account it used");
+  assert.strictEqual(routedOk.sentBy.bot_id, "a", "sentBy names the bot id");
+  assert.strictEqual(routedOk.sentBy.app_id, "111", "sentBy names the appId");
+  say("ok: a successful send reports sentBy");
+
+  // --- an explicitly addressed send also reports it, so both paths look the same
+  const explicitOk = await service.receive({ action: "send_c2c", params: { openid: "dm-a", content: "hi" }, bot_id: "a" });
+  assert.strictEqual(explicitOk.sentBy.bot_id, "a", "an explicit send reports sentBy too");
+  say("ok: an explicit send reports sentBy");
+
   say("\nall session discovery checks passed");
   process.exit(0);
 })().catch(error => { say("FAILED:", error.message); say(error.stack); process.exit(1); });

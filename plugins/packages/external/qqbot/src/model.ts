@@ -89,6 +89,7 @@ export type Request =
   | { action: "configure"; params: ConfigureParams }
   | { action: "status" }
   | { action: "chat_context"; chatId: string; limit?: number; before?: number }
+  | { action: "sessions"; bot_id?: string }
   | { action: "retry_delivery"; key: string; skip?: boolean; bot_id?: string }
   | { action: "reply_roles" }
   | { action: "test"; bot_id?: string }
@@ -142,6 +143,8 @@ export type Response =
   | { success: true; returnedCount: number; remainingCount: number; events: InboundEvent[] }
   | { success: true; clearedCount: number }
   | { success: true; removed: string }
+  | { success: true; sessions: { bot_id: string; name: string; app_id: string; scene: string; openid: string; last_message_at: number }[] }
+  | { success: true; sentBy: { bot_id: string; name: string; app_id: string }; response: JsonObject }
   | { success: true; response: JsonObject };
 
 /** Creates the authored initial persisted configuration. */
