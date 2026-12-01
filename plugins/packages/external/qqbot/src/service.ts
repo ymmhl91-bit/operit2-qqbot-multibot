@@ -49,8 +49,18 @@ class QQBotRuntime {
   get id(): string { return this.bot.id; }
   get accountId(): string { return this.bot.appId; }
 
-  /** Persists through the shared root so one file holds every account. */
-  private flush(): Promise<void> { return PluginConfig.flush(this.root); }
+  /**
+   * Persists through the shared root so one file holds every account.
+   *
+   * PluginConfig only schedules a write when a *top level* property is assigned.
+   * Every account edit mutates `root.bots[i]` in place, which is invisible to the
+   * runtime, so flushing alone persisted nothing and the edit survived only until
+   * the next restart. Re-assigning the collection marks the config dirty first.
+   */
+  private async flush(): Promise<void> {
+    this.root.bots = [...this.root.bots];
+    await PluginConfig.flush(this.root);
+  }
 
   /** Binds all HTTP calls to the ordinary cross-platform networking SDK. */
   private createApi(bot: BotAccount = this.bot): QQOpenApi {
@@ -622,6 +632,18 @@ class QQBotHub {
 
   constructor(private readonly config: Config) {}
 
+  /**
+   * Persists the shared file after an in-place account edit.
+   *
+   * PluginConfig only schedules a write when a top level property is assigned, and
+   * every account edit mutates `config.bots[i]` in place. Re-assigning the array
+   * marks the config dirty so the flush actually writes what just changed.
+   */
+  private async flush(): Promise<void> {
+    this.config.bots = [...this.config.bots];
+    await PluginConfig.flush(this.config);
+  }
+
   /** Creates (or reuses) the runtime for one stored account so state survives reconfiguration. */
   private runtime(bot: BotAccount): QQBotRuntime {
     const existing = this.runtimes.get(bot.id);
@@ -722,9 +744,9 @@ class QQBotHub {
       await candidate;
     }
     this.config.bots = [...this.config.bots, bot];
-    await PluginConfig.flush(this.config);
+    await this.flush();
     const runtime = this.runtime(bot);
-    if (params.start === true) { bot.listenerEnabled = true; bot.autoReply.enabled = true; await PluginConfig.flush(this.config); await runtime.start(false); }
+    if (params.start === true) { bot.listenerEnabled = true; bot.autoReply.enabled = true; await this.flush(); await runtime.start(false); }
     return runtime.status();
   }
 
@@ -763,7 +785,7 @@ class QQBotHub {
     // patch that mixes credential and reply fields could leave part of the edit in
     // memory only. Flush the hub config once and re-read the value: an edit from the
     // console must never survive only until the next restart.
-    await PluginConfig.flush(this.config);
+    await this.flush();
     if (params.waifu_profile !== undefined) {
       const expected = nonblank(params.waifu_profile, "waifu_profile");
       const stored = JSON.parse(JSON.stringify(this.config.bots.find(item => item.id === bot.id))).waifuProfile;

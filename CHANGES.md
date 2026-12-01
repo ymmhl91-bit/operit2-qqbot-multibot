@@ -4,7 +4,7 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.5）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.6）
 
 ### 架构: 单账号 -> 多账号
 
@@ -35,6 +35,23 @@
   - multibot.test.js: 双 Bot 隔离 / 重复 AppID 拒绝 / 按 Bot 停止与删除 / 空配置可用 / 各自开 Gateway
   - connector.test.js: accounts 列表 / 按 accountId 读状态与切换回复 / 裸 start 即开回复 / ack 不串账号
   - realconfig.test.js: 真实配置迁移校验（使用者本地自行提供路径）
+
+### 1.5.6
+
+- src/service.ts: `flush()` 先标记配置脏，再落盘（修「改了 AppSecret 但磁盘不变」）
+  - 根因：`PluginConfig` 只在**顶层属性被赋值**时调度持久化。而每个账号的编辑都是
+    `Object.assign(this.bot, next)`，改的是 `config.bots[i]` 这个嵌套对象，运行时感知不到，
+    所以 `PluginConfig.flush()` 没有东西可等，是空操作——编辑只活在内存里
+  - 现象：设置页填新 AppSecret 保存，界面正常、连接也能建立（内存已生效），
+    但 `qqbot.json` 不变；重启后回退旧值，而旧值已被腾讯作废，Bot 永远起不来
+  - 之前只有 `add()` / `remove()` 因为用了 `this.config.bots = [...]`（顶层赋值）才真正落盘，
+    这也是「加机器人能存住、改机器人存不住」的原因
+  - 现在 `flush()` 先 `this.config.bots = [...this.config.bots]` 标记脏，再 flush；
+    `QQBotHub` 与 `QQBotRuntime` 各有一份
+  - `update()` / `add()` 内部原来直接调 `PluginConfig.flush(this.config)`，改为走 `this.flush()`
+- tests/persist.test.js（新增）: 模拟「只有顶层赋值才调度写入」的宿主，
+  验证 app_secret / waifu_profile / name 三种嵌套编辑都能落盘、其他账号不受影响、重启后仍在
+- manifest.json: 版本 1.5.6
 
 ### 1.5.5
 

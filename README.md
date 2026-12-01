@@ -20,14 +20,14 @@
 
 从 [Releases](https://github.com/ymmhl91-bit/operit2-qqbot-multibot/releases/latest) 下载编译好的插件包：
 
-- [qqbot-1.5.5.toolpkg](https://github.com/ymmhl91-bit/operit2-qqbot-multibot/releases/download/v1.0.5/qqbot-1.5.5.toolpkg)
-- [connector_hub-1.2.3.toolpkg](https://github.com/ymmhl91-bit/operit2-qqbot-multibot/releases/download/v1.0.5/connector_hub-1.2.3.toolpkg)
+- [qqbot-1.5.6.toolpkg](https://github.com/ymmhl91-bit/operit2-qqbot-multibot/releases/download/v1.0.6/qqbot-1.5.6.toolpkg)
+- [connector_hub-1.2.3.toolpkg](https://github.com/ymmhl91-bit/operit2-qqbot-multibot/releases/download/v1.0.6/connector_hub-1.2.3.toolpkg)
 
 命令行直下：
 
 ```sh
-curl -LO https://github.com/ymmhl91-bit/operit2-qqbot-multibot/releases/download/v1.0.5/qqbot-1.5.5.toolpkg
-curl -LO https://github.com/ymmhl91-bit/operit2-qqbot-multibot/releases/download/v1.0.5/connector_hub-1.2.3.toolpkg
+curl -LO https://github.com/ymmhl91-bit/operit2-qqbot-multibot/releases/download/v1.0.6/qqbot-1.5.6.toolpkg
+curl -LO https://github.com/ymmhl91-bit/operit2-qqbot-multibot/releases/download/v1.0.6/connector_hub-1.2.3.toolpkg
 ```
 
 想自己编译则看下文「构建」。
@@ -36,7 +36,7 @@ curl -LO https://github.com/ymmhl91-bit/operit2-qqbot-multibot/releases/download
 
 ```
 plugins/packages/external/
-+-- qqbot/          QQ Bot 多机器人分叉 (1.5.5): src/ tests/ manifest.json tsconfig.json README.md
++-- qqbot/          QQ Bot 多机器人分叉 (1.5.6): src/ tests/ manifest.json tsconfig.json README.md
 +-- connector_hub/  外部连接器多账号分叉 (1.2.1): src/ tests/ resources/ manifest.json tsconfig.json README.md
 ```
 
@@ -48,7 +48,7 @@ plugins/packages/external/
 
 | 包 | 上游 | 本分叉 | 主要改动 |
 |---|---|---|---|
-| qqbot | 1.4.2 | 1.5.5 | 单账号改多账号; 新增 6 个管理工具; channel.v1 加 accounts/accountId; 启动即开回复; ack 按账号路由修复; 1.5.2 修复 update 未落盘; 1.5.3 修复发送类工具跨 Bot 串用 token (11255); 1.5.4 会话列表返回全部账号; 1.5.5 凭据先落盘再验证、透传 QQ 鉴权错误 |
+| qqbot | 1.4.2 | 1.5.6 | 单账号改多账号; 新增 6 个管理工具; channel.v1 加 accounts/accountId; 启动即开回复; ack 按账号路由修复; 1.5.2 修复 update 未落盘; 1.5.3 修复发送类工具跨 Bot 串用 token (11255); 1.5.4 会话列表返回全部账号; 1.5.5 凭据先落盘再验证、透传 QQ 鉴权错误; 1.5.6 修复嵌套编辑不落盘 |
 | connector_hub | 1.1.0 | 1.2.3 | 机器人账号面板; 会话列表按机器人筛选; 会话行仅在有账号元数据时显示机器人名; 依赖 qqbot>=1.5.0; 1.2.3 在线数按账号统计 |
 
 ## 构建
