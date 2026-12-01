@@ -104,7 +104,6 @@ class QQBotRuntime {
     if (params.use_sandbox !== undefined) { if (typeof params.use_sandbox !== "boolean") throw new Error("use_sandbox must be boolean"); next.useSandbox = params.use_sandbox; }
     if (params.listener_enabled !== undefined) { if (typeof params.listener_enabled !== "boolean") throw new Error("listener_enabled must be boolean"); next.listenerEnabled = params.listener_enabled; }
     if (next.listenerEnabled) { nonblank(next.appId, "AppID"); nonblank(next.appSecret, "AppSecret"); }
-    if (params.test_connection === true) await this.createApi({ ...this.bot, ...next }).test();
     const changed = next.appId !== this.bot.appId || next.appSecret !== this.bot.appSecret || next.useSandbox !== this.bot.useSandbox;
     if (changed || !next.listenerEnabled || params.restart_service === true) await this.stopRuntime();
     if (next.appId !== this.bot.appId) {
@@ -114,6 +113,10 @@ class QQBotRuntime {
     Object.assign(this.bot, next);
     if (changed) { this.api = this.createApi(); this.gateway = this.createGateway(); }
     await this.flush();
+    // Credentials are committed before the connection test: a wrong AppSecret used to
+    // abort the save, so the value the user typed never reached disk and the console
+    // kept showing the previous one. The test now only reports the problem.
+    if (params.test_connection === true) await this.createApi({ ...this.bot }).test();
     if (next.listenerEnabled) await this.start(false);
   }
 

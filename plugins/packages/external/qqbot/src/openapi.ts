@@ -46,6 +46,15 @@ export class QQOpenApi {
   /** Obtains and validates the official application access token. */
   private async fetchToken(): Promise<string> {
     const response = await this.json({ url: "https://bots.qq.com/app/getAppAccessToken", method: "POST", headers: { "Content-Type": "application/json" }, body: { appId: nonblank(this.config.appId, "AppID"), clientSecret: nonblank(this.config.appSecret, "AppSecret") } });
+    // QQ answers a rejected credential with HTTP 200 and {code, message}; without this
+    // check the caller only sees "access_token must be a string" and cannot tell that
+    // the AppSecret itself is wrong.
+    if (response.access_token === undefined) {
+      const code = typeof response.code === "number" ? ` code ${response.code}` : "";
+      const message = typeof response.message === "string" && response.message !== "" ? response.message : "未返回 access_token";
+      const hint = response.code === 100016 ? "（AppID 或 AppSecret 不正确，请在 QQ 开放平台核对后重新填写）" : "";
+      throw new Error(`获取 access_token 失败：${message}${code}${hint}`);
+    }
     const token = nonblank(response.access_token, "access_token");
     const expiry = nonblank(response.expires_in, "expires_in");
     if (!/^[1-9]\d*$/.test(expiry)) throw new Error("expires_in must contain positive decimal seconds");

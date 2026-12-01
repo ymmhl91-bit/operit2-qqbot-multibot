@@ -4,7 +4,7 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.4）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.5）
 
 ### 架构: 单账号 -> 多账号
 
@@ -35,6 +35,23 @@
   - multibot.test.js: 双 Bot 隔离 / 重复 AppID 拒绝 / 按 Bot 停止与删除 / 空配置可用 / 各自开 Gateway
   - connector.test.js: accounts 列表 / 按 accountId 读状态与切换回复 / 裸 start 即开回复 / ack 不串账号
   - realconfig.test.js: 真实配置迁移校验（使用者本地自行提供路径）
+
+### 1.5.5
+
+- src/service.ts: 凭据先落盘，再做连接测试
+  - 旧实现：`configure()` 先 `await this.createApi(...).test()`，通过后才 `Object.assign` + `flush()`
+  - 现象：设置页保存时强制带 `test_connection: true`，一旦 secret 错误，测试抛错，
+    后面的赋值和落盘全都不执行——用户填的新 AppSecret 一个字都没存进磁盘，
+    界面看起来「保存了」，重启后还是旧值，而且旧值已被腾讯作废，Bot 永远起不来
+  - 现在 `Object.assign` + `flush()` 在前，`test()` 在后；测试失败只报错，不回滚已保存的值
+- src/openapi.ts: 把 QQ 的真实鉴权错误透传出来
+  - 旧实现：QQ 对错误凭据返回 HTTP 200 + `{code:100016,message:"invalid appid or secret"}`，
+    代码直接取 `response.access_token` 得到 undefined，报 `access_token must be a string`
+  - 现在识别缺少 `access_token` 的响应，抛出「获取 access_token 失败：invalid appid or secret code 100016
+    （AppID 或 AppSecret 不正确，请在 QQ 开放平台核对后重新填写）」
+- tests/credential.test.js（新增）: 拒绝的 secret 仍落盘 / 错误信息含 QQ 原因与错误码 /
+  不再出现 access_token 类型错误 / 后续编辑保留已存凭据
+- manifest.json: 版本 1.5.5
 
 ### 1.5.4
 
