@@ -44,7 +44,7 @@ plugins/packages/external/
 
 ## 与上游的差异
 
-详见 [CHANGES.md](CHANGES.md)。摘要：
+详见 [CHANGES.md](CHANGES.md)。按主题整理的版本见 [CHANGELOG-1.5.x.md](CHANGELOG-1.5.x.md)。摘要：
 
 | 包 | 上游 | 本分叉 | 主要改动 |
 |---|---|---|---|
