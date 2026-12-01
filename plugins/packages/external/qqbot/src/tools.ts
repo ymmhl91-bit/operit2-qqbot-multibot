@@ -193,6 +193,15 @@
             "zh": "显式请求启动监听，默认 false",
             "en": "auto_start"
           }
+        },
+        {
+          "name": "bot_id",
+          "type": "string",
+          "required": false,
+          "description": {
+            "zh": "指定读取哪个机器人（qqbot_bots 返回）；省略时读第一个启用监听的机器人。这是取得某个机器人入站 openid 的唯一途径",
+            "en": "Bot to read events from; defaults to the first listening bot"
+          }
         }
       ]
     },
@@ -207,8 +216,8 @@
     {
       "name": "qqbot_send_c2c_message",
       "description": {
-        "zh": "向 user_openid 发送消息。回复时填写 msg_id；payload 为 JSON 对象文本，可指定 QQ 富媒体字段。",
-        "en": "Send to a user openid; include msg_id for a reply and optional JSON payload for rich messages."
+        "zh": "向 user_openid 发送私聊消息。回复时填写 msg_id；payload 为 JSON 对象文本，可指定 QQ 富媒体字段。多机器人场景必须传 bot_id，且 openid 必须来自同一个机器人（先用 qqbot_sessions 查），否则会得到 11255 或 304076。",
+        "en": "Send to a user openid; include msg_id for a reply and optional JSON payload for rich messages. With several bots you must pass bot_id and an openid obtained from that same bot."
       },
       "parameters": [
         {
@@ -333,8 +342,8 @@
     {
       "name": "qqbot_send_group_message",
       "description": {
-        "zh": "向 group_openid 发送消息。回复时填写 msg_id；payload 为 JSON 对象文本。",
-        "en": "Send to a group openid with an optional source message and JSON payload."
+        "zh": "向 group_openid 发送群消息。回复时填写 msg_id；payload 为 JSON 对象文本。多机器人场景必须传 bot_id，且 group_openid 必须来自同一个机器人（先用 qqbot_sessions 查），否则会得到 11255 或 304076。",
+        "en": "Send to a group openid with an optional source message and JSON payload. With several bots you must pass bot_id and a group_openid obtained from that same bot."
       },
       "parameters": [
         {
@@ -1041,6 +1050,24 @@
           }
         }
       ]
+    },
+    {
+      "name": "qqbot_sessions",
+      "description": {
+        "zh": "【发送前必查】列出每个机器人已建立会话的 (bot_id, scene, openid, 最后消息时间)。openid 按机器人分别生成，同一个用户对两个机器人是两串不同的 id；发送前先用这里查到的 openid 配上对应的 bot_id，不要凭记忆或让用户手抄。",
+        "en": "List every known conversation per bot as (bot_id, scene, openid, lastMessageAt). Call this before sending: an openid only works with the bot that received it."
+      },
+      "parameters": [
+        {
+          "name": "bot_id",
+          "type": "string",
+          "required": false,
+          "description": {
+            "zh": "只看这个机器人；省略时列出全部机器人",
+            "en": "Limit to one bot; all bots when omitted"
+          }
+        }
+      ]
     }
   ],
   "enabled_by_default": true
@@ -1056,7 +1083,24 @@ type ToolMediaParams = { scene: "c2c" | "group"; target: string; kind: import(".
 
 /** Describes the v2 setup and event-based reply workflow. */
 export function usage_advice(): { advice: string } {
-  return { advice: "使用 qqbot_configure 保存 app_id、app_secret，再使用 qqbot_service_start。收到事件后从 replyHint 取得 openid/group_openid 和 msg_id，调用对应发送工具。开启自动回复前配置 AI 模型和执行角色。QQ 号不能代替 openid。应用需保持运行，连接错误可在状态页查看。" };
+  return { advice: [
+    "【多机器人必须遵守的顺序】",
+    "1. qqbot_bots 取得每个机器人的 bot_id（不是 AppID）。",
+    "2. qqbot_sessions {bot_id} 查出该机器人自己的 openid/group_openid。openid 按机器人分别生成：同一个用户对两个机器人是两串不同的 id，拿错必然失败。",
+    "3. 发送时把 bot_id 和上一步查到的 openid 一起传入。省略 bot_id 会落到「第一个启用监听的机器人」，用错 token 会得到 11255 或 304076。",
+    "",
+    "【获取 openid 的三种方式】",
+    "· qqbot_sessions：读持久化会话表，不受消费影响，随时可查，优先用它。",
+    "· qqbot_receive_events {bot_id, consume:false}：读该机器人未消费的入站事件；consume 默认 true，会消费掉事件让 openid 滑走。",
+    "· 事件里的 replyHint：被动回复场景可直接用，但只在收到消息的当下有效。",
+    "",
+    "【报错码含义】",
+    "· 11255：openid 属于另一个机器人，改用该机器人的 bot_id。",
+    "· 304076：该机器人与目标之间还没有会话，需先让用户私聊它或在群里 @ 它一次。",
+    "· 40034105：平台未授予主动消息权限，与 openid 无关。",
+    "",
+    "【其他】qqbot_configure 保存 app_id/app_secret 后再 qqbot_service_start。开启自动回复前配置 AI 模型和执行角色。QQ 号不能代替 openid。应用需保持运行，连接错误可在状态页查看。",
+  ].join("\n") };
 }
 /** Saves application credentials and native listener controls. */
 export function qqbot_configure(params: ConfigureParams = {}): Promise<Response> { return call({ action: "configure", params }); }
@@ -1074,6 +1118,14 @@ export function qqbot_service_stop(): Promise<Response> { return call({ action: 
 export function qqbot_receive_events(params: ReceiveParams = {}): Promise<Response> { return call({ action: "receive", params }); }
 /** Clears pending inbound events in the main runtime. */
 export function qqbot_clear_events(): Promise<Response> { return call({ action: "clear" }); }
+/**
+ * Lists every bot's conversations as flat (bot_id, scene, openid) rows.
+ *
+ * Sending needs the openid that a specific bot received, and a caller cannot guess
+ * it: the same user has a different openid per application. This exposes the pairs
+ * the plugin already stored so a send never has to fall back to a default bot.
+ */
+export function qqbot_sessions(params: { bot_id?: string } = {}): Promise<Response> { return call({ action: "sessions", ...params }); }
 /** Parses the explicitly declared JSON payload tool argument. */
 function sendParams(params: ToolSendParams): SendParams {
   const { payload, markdown, keyboard, card, media, message_reference, ...fields } = params;

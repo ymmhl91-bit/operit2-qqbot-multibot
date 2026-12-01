@@ -4,7 +4,7 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.6）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.8）
 
 ### 架构: 单账号 -> 多账号
 
@@ -35,6 +35,33 @@
   - multibot.test.js: 双 Bot 隔离 / 重复 AppID 拒绝 / 按 Bot 停止与删除 / 空配置可用 / 各自开 Gateway
   - connector.test.js: accounts 列表 / 按 accountId 读状态与切换回复 / 裸 start 即开回复 / ack 不串账号
   - realconfig.test.js: 真实配置迁移校验（使用者本地自行提供路径）
+
+### 1.5.8
+
+- 文档与工具描述：把「多机器人怎么用」写进 AI 会主动读到的位置
+  - 现象：另一个 AI 会话在同一套插件上反复用错 openid，把 Bot 1 的 openid 喂给 Bot 2，
+    即使 1.5.7 已经提供了 `qqbot_sessions` 也不会主动调用——因为**插件从来没告诉它要这么做**
+  - `usage_advice` 从单机器人时代的旧文案改为完整流程：先 `qqbot_bots` 取 bot_id，
+    再 `qqbot_sessions` 取该机器人的 openid，发送时两者一起传；并列出三种取 openid 的方式与三个报错码的含义
+  - `qqbot_send_c2c_message` / `qqbot_send_group_message` 的描述明确「多机器人场景必须传 `bot_id`，
+    且 openid 必须来自同一个机器人」
+  - `qqbot_sessions` 的描述加上「【发送前必查】」
+  - README 重写工具章节：删掉「不传 `bot_id` 时操作落在第一个启用的机器人上」这句
+    （它会让调用方以为省略也可以，正是 11255 的来源），补上正确顺序、取 openid 的三种方式、报错码对照表
+- manifest.json / README: 版本 1.5.8
+
+### 1.5.7
+
+- src/tools.ts: `qqbot_receive_events` 暴露 `bot_id`（`ReceiveParams` 里早有该字段，工具 schema 漏了）
+- src/tools.ts + src/service.ts + src/model.ts: 新增 `qqbot_sessions`
+  - 返回扁平 `(bot_id, name, app_id, scene, openid, last_message_at)`
+  - 解开「拿不到 openid 就发不出去、要拿 openid 又得先有会话」的死循环
+  - 传不存在的 `bot_id` 明确报错，不静默返回别人的数据
+- src/service.ts: `explainSendError()` 按场景给出可操作提示
+  - `11255` 分两支：已传 `bot_id` 时说明 openid 属于另一个机器人；未传时才建议传
+  - `304076` 明确「该机器人与目标之间还没有会话」，并指向 `qqbot_receive_events`
+- tests/sessions.test.js（新增）: 会话枚举 / 按 bot 过滤 / 未知 bot_id 拒绝 /
+  304076 文案 / 11255 两种分支 / receive_events 接受 bot_id
 
 ### 1.5.6
 
