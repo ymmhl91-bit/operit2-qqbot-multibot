@@ -317,7 +317,14 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   const feedback = error || notice;
   const page = view === "conversations" && selected ? `thread-${selected.key}` : view;
   const inset = { horizontal: 18, vertical: 14 };
-  const online = data?.connectors.filter(connector => connector.available && connector.status?.service === "ready").length ?? 0;
+  // A channel can host several bot accounts; counting connectors reported "1 online"
+  // while two bots were connected. Count accounts when the channel exposes them.
+  const online = !data ? 0 : data.connectors.reduce((total, connector) => {
+    if (!connector.available) return total;
+    const accounts = connector.accounts ?? [];
+    if (accounts.length > 0) return total + accounts.filter(account => account.service === "ready").length;
+    return total + (connector.status?.service === "ready" ? 1 : 0);
+  }, 0);
   const overviewStatus = data ? `${online} 个在线 · ${conversations.length} 个会话` : "正在读取连接状态";
   return ui.Column({ fillMaxSize: true, horizontalAlignment: "center", onLoad: () => run(refresh) }, [
     ui.Box({ fillMaxWidth: true, modifier: ctx.Modifier.widthIn({ maxWidth: 1040 }), padding: { horizontal: 16, vertical: 10 } },

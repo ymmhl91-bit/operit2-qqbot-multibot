@@ -824,6 +824,20 @@ class QQBotHub {
       if (!bot) throw Error(`找不到指定的 QQ 账号：${accountId}`);
       return this.runtime(bot).channel(request) as Promise<ChannelResponses[ChannelRequest["action"]]>;
     }
+    // Without an accountId a console must still see every account: an openid only
+    // exists for the bot that received it, so hiding the other accounts makes their
+    // sessions unreachable and pushes replies onto the wrong token (QQ 11255).
+    if (request.action === "conversations") {
+      const merged: ChannelConversation[] = [];
+      for (const bot of this.config.bots) {
+        try {
+          const listed = await this.runtime(bot).channel({ action: "conversations" }) as ChannelResponses["conversations"];
+          merged.push(...listed.conversations);
+        }
+        catch (error) { console.error("[qqbot.conversations]", bot.name, error); }
+      }
+      return { conversations: merged.sort((a, b) => b.lastMessageAt - a.lastMessageAt) } as ChannelResponses[ChannelRequest["action"]];
+    }
     // Every remaining request is account-scoped administrative work.
     return this.select().channel(request) as Promise<ChannelResponses[ChannelRequest["action"]]>;
   }

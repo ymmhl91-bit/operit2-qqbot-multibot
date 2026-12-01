@@ -4,7 +4,7 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.3）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.4）
 
 ### 架构: 单账号 -> 多账号
 
@@ -35,6 +35,20 @@
   - multibot.test.js: 双 Bot 隔离 / 重复 AppID 拒绝 / 按 Bot 停止与删除 / 空配置可用 / 各自开 Gateway
   - connector.test.js: accounts 列表 / 按 accountId 读状态与切换回复 / 裸 start 即开回复 / ack 不串账号
   - realconfig.test.js: 真实配置迁移校验（使用者本地自行提供路径）
+
+### 1.5.4
+
+- src/service.ts: `conversations` 不再只返回默认账号（修「切到 Bot 2 显示没有会话」）
+  - 旧实现：不带 `accountId` 时落到 `this.select()`，只返回第一个启用监听的账号
+  - 现象：外部连接器面板只能看到 Bot 1 的会话，切到 Bot 2 显示「还没有收到消息」；
+    而面板里能点的会话全是 Bot 1 的，回复时用 Bot 1 的 token 发 Bot 2 的 openid，
+    QQ 返回 11255
+  - 现在不带 `accountId` 时遍历所有账号、合并后按时间排序；
+    显式传 `accountId` 仍然只返回该账号（保持原语义）
+  - 单个账号读取失败只记录日志，不影响其他账号
+- tests/conversations.test.js（新增）: 跨账号聚合 / 显式 accountId 收窄 /
+  回复用归属账号的 token / 回复回到原群
+- manifest.json: 版本 1.5.4
 
 ### 1.5.3
 
@@ -80,7 +94,14 @@
 
 QQ Gateway 协议、消息收发、Waifu 依赖、附件、引用、channel.v1 其余语义、installation_scope: device。
 
-## plugins/packages/external/connector_hub（1.1.0 -> 1.2.2）
+## plugins/packages/external/connector_hub（1.1.0 -> 1.2.3）
+
+### 1.2.3
+
+- src/console.ui.ts: 顶部「N 个在线」改为按账号统计
+  - 旧实现按渠道计数（QQ / 微信 / 飞书各算 1），两个 QQ Bot 都连上也只显示「1 个在线」
+  - 现在优先统计 `connector.accounts` 中 `service === "ready"` 的账号数；
+    没有 accounts 的渠道回退到渠道级判断，微信/飞书行为不变
 
 ### 1.2.2
 
