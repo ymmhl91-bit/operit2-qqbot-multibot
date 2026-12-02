@@ -4,7 +4,7 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.9）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.10）
 
 ### 架构: 单账号 -> 多账号
 
@@ -35,6 +35,19 @@
   - multibot.test.js: 双 Bot 隔离 / 重复 AppID 拒绝 / 按 Bot 停止与删除 / 空配置可用 / 各自开 Gateway
   - connector.test.js: accounts 列表 / 按 accountId 读状态与切换回复 / 裸 start 即开回复 / ack 不串账号
   - realconfig.test.js: 真实配置迁移校验（使用者本地自行提供路径）
+
+### 1.5.10
+
+- src/service.ts: 回复不再无条件带引用框
+  - 根因：`msg_idx` 是这条消息**自己**的索引，`ref_msg_idx` 才是用户真正引用的那条；
+    `messages.ts` 分别存进 `referenceIndex` 与 `referencedMessageIndex`，
+    但发送时用的是 `event.referenceIndex`，于是每条回复都挂上引用框
+  - 三处同错，一并修正：自动回复·文本（447）、自动回复·图片（448）、连接器手动回复（563）
+  - 现在仅在 `referencedMessageIndex` 存在时才带 `message_reference`，即用户主动引用某条消息时才跟随引用
+  - 调用方显式传入的 `message_reference` 仍然优先
+- tests/reference.test.js（新增）: 纯消息不带引用 / 用户引用时跟随 `ref_msg_idx` /
+  显式引用优先；已验证改回旧写法时该测试会失败
+- manifest.json: 版本 1.5.10
 
 ### 1.5.9
 

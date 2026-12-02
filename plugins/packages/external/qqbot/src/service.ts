@@ -444,8 +444,12 @@ class QQBotRuntime {
           if (output.type === "segment") {
             const content = output.segment.kind === "text" ? rendered.push(output.segment.text) : "";
             if (output.segment.kind === "text" && content === "") continue;
-            if (output.segment.kind === "text") await this.api.send(scene, target, { content, msg_id: event.messageId, ...(event.referenceIndex ? { message_reference: { message_id: event.referenceIndex } } : {}) }, () => current() && !timedOut);
-            else await this.api.sendMedia(scene, target, { kind: "image", source: output.segment.source }, { msg_id: event.messageId, ...(event.referenceIndex ? { message_reference: { message_id: event.referenceIndex } } : {}) }, () => current() && !timedOut);
+            // msg_idx is this message's own index; ref_msg_idx is the message the user
+            // actually quoted. Quoting our own index attached a reference box to every
+            // single reply, so only follow a quote the user really made.
+            const quoted = event.referencedMessageIndex === undefined ? {} : { message_reference: { message_id: event.referencedMessageIndex } };
+            if (output.segment.kind === "text") await this.api.send(scene, target, { content, msg_id: event.messageId, ...quoted }, () => current() && !timedOut);
+            else await this.api.sendMedia(scene, target, { kind: "image", source: output.segment.source }, { msg_id: event.messageId, ...quoted }, () => current() && !timedOut);
             delivered++;delivery.delivered++;this.bot.deliveries=[...this.bot.deliveries!];await this.flush();
           }
         }
@@ -560,7 +564,8 @@ class QQBotRuntime {
         const scene = message.context.scene;
         if (scene !== "c2c" && scene !== "group") throw new Error("Unsupported QQ reply scene");
         const params = { content: request.text, markdown: request.markdown, keyboard: request.keyboard, card: request.card,
-          message_reference: request.message_reference ?? (message.referenceIndex ? { message_id: message.referenceIndex } : undefined), msg_id: message.messageId };
+          // Same rule as the automatic path: follow the user's quote, never our own index.
+          message_reference: request.message_reference ?? (message.referencedMessageIndex ? { message_id: message.referencedMessageIndex } : undefined), msg_id: message.messageId };
         return { response: request.media === undefined ? await this.api.send(scene, message.conversationId, params)
           : await this.api.sendMedia(scene, message.conversationId, request.media, params) };
       }

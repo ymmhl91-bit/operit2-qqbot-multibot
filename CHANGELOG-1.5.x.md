@@ -3,7 +3,7 @@
 按主题组织，便于排查时快速定位。逐版本流水见 [CHANGES.md](CHANGES.md)。
 
 上游基线：`qqbot@1.4.2`、`connector_hub@1.1.0`（[AAswordman/Operit2](https://github.com/AAswordman/Operit2)）
-本仓库范围：`qqbot 1.4.2 → 1.5.9`、`connector_hub 1.1.0 → 1.2.3`
+本仓库范围：`qqbot 1.4.2 → 1.5.10`、`connector_hub 1.1.0 → 1.2.3`
 许可证：AGPL-3.0
 
 ---
@@ -207,6 +207,37 @@ QQ 对错误凭据返回 **HTTP 200** + `{"code":100016,"message":"invalid appid
 
 ---
 
+## 七之二、每条回复都带引用框（1.5.10）
+
+**现象**：QQ Bot 的每条自动回复都挂着「引用用户消息」的框。
+
+**根因**：`msg_idx` 是这条消息**自己**的索引，`ref_msg_idx` 才是用户真正引用的那条。
+`messages.ts` 把两者分别存进 `referenceIndex` 与 `referencedMessageIndex`：
+
+```ts
+if (key === "msg_idx") result.referenceIndex = index;             // 自己的
+if (key === "ref_msg_idx") result.referencedMessageIndex = index; // 被引用的
+```
+
+但发送时用的是前者：
+
+```ts
+...(event.referenceIndex ? { message_reference: { message_id: event.referenceIndex } } : {})
+```
+
+等于「引用自己」，所以每条回复都带框。
+
+**三处同错**：
+
+| 行 | 场景 |
+|---|---|
+| 447 | 自动回复 · 文本 |
+| 448 | 自动回复 · 图片 |
+| 563 | 连接器手动回复 |
+
+**修复**：仅在 `referencedMessageIndex` 存在时才带 `message_reference`，
+即用户主动引用某条消息时才跟随引用；调用方显式传入的 `message_reference` 仍优先。
+
 ## 八、正确的多机器人调用顺序
 
 ```text
@@ -259,6 +290,7 @@ QQ 对错误凭据返回 **HTTP 200** + `{"code":100016,"message":"invalid appid
 | v1.0.6 | `qqbot-1.5.6`（嵌套编辑落盘） |
 | v1.0.8 | `qqbot-1.5.7` + `1.5.8`（会话枚举 / 报错文案 / 使用规范） |
 | v1.0.9 | `qqbot-1.5.9`（sentBy） |
+| v1.0.10 | `qqbot-1.5.10`（回复不再无条件引用） |
 
 > 每个补丁版本单独建 Release，不往已发布的 Release 里追加资产。
 
