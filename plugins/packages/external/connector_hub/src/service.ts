@@ -131,8 +131,11 @@ async function history(channel: Channel, payload: Extract<RouteRequest, { action
   const value = await bot<History & { latestInboundId?: string }>(channel, payload);
   if (value.conversation.channel !== channel || value.conversation.key !== payload.conversationKey) throw Error("会话来源不一致");
   const out = await legacyOutgoing(payload.conversationKey);
-  const rows = [...value.messages.map(({ messageId, authorName, text, timestamp, receivedAt, media, direction, delivery }) => (
-    { messageId, authorName, text, timestamp, receivedAt, media, ...(direction === "outgoing" ? { direction, delivery } : { replyKey: replyKey(value, messageId) }) }
+  const rows = [...value.messages.map(({ messageId, authorId, authorName, text, timestamp, receivedAt, media, direction, delivery }) => (
+    // authorId must survive: the mention roster keys members by it, and dropping it
+    // here made every member invisible to the @-picker even though history had them.
+    { messageId, ...(authorId === undefined ? {} : { authorId }), authorName, text, timestamp, receivedAt, media,
+      ...(direction === "outgoing" ? { direction, delivery } : { replyKey: replyKey(value, messageId) }) }
   )), ...out.filter(item => payload.before === undefined || item.receivedAt < payload.before)].sort((a, b) => a.receivedAt - b.receivedAt);
   const limit = payload.limit ?? 20;
   return { conversation: value.conversation, messages: rows.slice(-limit), truncated: value.truncated || rows.length > limit,
