@@ -242,7 +242,22 @@
 
 QQ Gateway 协议、消息收发、Waifu 依赖、附件、引用、channel.v1 其余语义、installation_scope: device。
 
-## plugins/packages/external/connector_hub（1.1.0 -> 1.2.5）
+## plugins/packages/external/connector_hub（1.1.0 -> 1.2.6）
+
+### 1.2.6
+
+- 会话重命名（只改显示）
+  - **前提**：QQ Bot API 不下发用户昵称与头像——入站消息里 `author` 只有 `user_openid`，
+    `username` / `avatar` 永远是空，所以「自动显示对方资料」在平台层面做不到
+  - 改为由用户自己命名；未命名时显示 `QQ 私聊 …CA4D6C8A`（openid 后 8 位）
+  - 会话行下方仍显示完整 openid，重命名后也能识别
+  - **别名只是显示层**：会话键、发给平台的标题、绑定的 AI 聊天全部不变
+  - 空标签 = 恢复默认；名称截断 60 字
+- 「发到其他目标」改为可点选
+  - 列出已知会话（名称 + 场景 + 机器人 + 完整 openid），点一下自动填好场景与 openid
+  - 手动输入框保留，用于还没会话记录的新目标
+- src/aliases.ts（新增）：本地别名存储（`connector_aliases.sqlite`）
+- tests/aliases.test.js: 6 条断言（存取 / 清空 / 截断 / 缩短 id / **重命名不得污染会话键**）
 
 ### 1.2.5
 
