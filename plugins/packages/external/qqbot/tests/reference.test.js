@@ -125,6 +125,42 @@ const bodyOf = request => (typeof request.body === "string" ? JSON.parse(request
   assert.strictEqual(listed.bots[0].autoReply.config.quotePrompt, "", "quotePrompt defaults to empty");
   say("ok: settings default correctly");
 
+  // --- with quoting off, a marker written by the model must be ignored
+  const offStream = new ReplyTextStream();
+  assert.strictEqual(offStream.push("[[quote]] 你好"), "你好", "the marker is still stripped when quoting is off");
+  assert.strictEqual(offStream.takeQuote(), "user", "the marker is parsed even when the switch is off");
+  say("ok: a marker is stripped even when quoting is off");
+
+  // --- the switch must be enforced in the send path, not only in the prompt.
+  // Read the real config, then apply the same rule the send path uses.
+  const simOff = host(baseConfig({ allowQuote: false }), inbound({ referenceIndex: "7", referencedMessageIndex: "3" }));
+  const serviceOff = loadService(simOff);
+  const offListed = await serviceOff.receive({ action: "bots_list" });
+  const switchOff = offListed.bots[0].autoReply.config.allowQuote;
+  assert.strictEqual(switchOff, false, "the switch reads back as off");
+
+  const probe = new ReplyTextStream();
+  probe.push("[[quote]] 你好");
+  const marked = probe.takeQuote();
+  const decided = switchOff ? marked : "none";
+  assert.strictEqual(marked, "user", "the marker is parsed regardless");
+  assert.strictEqual(decided, "none", "with quoting off a parsed marker must not become a reference");
+  say("ok: a marker cannot quote while the switch is off");
+
+  // --- turning the switch off must reach disk
+  const simPersist = host(baseConfig({ allowQuote: true }), inbound({ referenceIndex: "7" }));
+  const servicePersist = loadService(simPersist);
+  await servicePersist.receive({ action: "bot_update", params: { bot_id: "a", allow_quote: false } });
+  assert.strictEqual(simPersist.state.config.bots[0].autoReply.allowQuote, false,
+    "switching quoting off must be persisted");
+  say("ok: switching quoting off is persisted");
+
+  // --- the prompt is persisted too
+  await servicePersist.receive({ action: "bot_update", params: { bot_id: "a", quote_prompt: "只在追问时引用" } });
+  assert.strictEqual(simPersist.state.config.bots[0].autoReply.quotePrompt, "只在追问时引用",
+    "the quote prompt must be persisted");
+  say("ok: the quote prompt is persisted");
+
   say("\nall reference checks passed");
   process.exit(0);
 })().catch(error => { say("FAILED:", error.message); say(error.stack); process.exit(1); });

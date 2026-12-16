@@ -891,6 +891,18 @@
           "description": {"zh": "添加后立即启动监听与自动回复", "en": "start right away"}
         },
         {
+          "name": "allow_quote",
+          "type": "boolean",
+          "required": false,
+          "description": {"zh": "是否允许模型为每个气泡标注引用；默认开启", "en": "let the model decide quoting per bubble"}
+        },
+        {
+          "name": "quote_prompt",
+          "type": "string",
+          "required": false,
+          "description": {"zh": "开启引用时追加到上下文的提示词", "en": "extra prompt injected while quoting is on"}
+        },
+        {
           "name": "test_connection",
           "type": "boolean",
           "required": false,
@@ -964,6 +976,18 @@
           "type": "boolean",
           "required": false,
           "description": {"zh": "是否使用沙箱环境", "en": "use_sandbox"}
+        },
+        {
+          "name": "allow_quote",
+          "type": "boolean",
+          "required": false,
+          "description": {"zh": "是否允许模型为每个气泡标注引用；关闭后一律普通回复", "en": "let the model decide quoting per bubble"}
+        },
+        {
+          "name": "quote_prompt",
+          "type": "string",
+          "required": false,
+          "description": {"zh": "开启引用时追加到上下文的提示词", "en": "extra prompt injected while quoting is on"}
         },
         {
           "name": "start",

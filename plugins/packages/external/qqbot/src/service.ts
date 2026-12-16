@@ -459,7 +459,10 @@ class QQBotRuntime {
             // bubble with [[quote]] / [[quote:ref]] / [[quote:no]]; the marker decides
             // what this bubble quotes. A bubble without a marker quotes nothing, so a
             // forgotten marker can never produce a stray quote box.
-            const decided = rendered.takeQuote();
+            // The switch is enforced here too: with quoting off the marker is consumed
+            // but ignored, so a model that still writes one cannot quote anyway.
+            const marked = rendered.takeQuote();
+            const decided = config.allowQuote ? marked : "none";
             const quoted = decided === "none" ? {} : decided === "user"
               ? { message_reference: { message_id: event.messageId } }
               : (quoteIndex === undefined ? {} : { message_reference: { message_id: quoteIndex } });
