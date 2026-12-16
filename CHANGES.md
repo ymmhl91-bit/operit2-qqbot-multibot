@@ -4,7 +4,15 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.15）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.16）
+
+### 1.5.16
+
+- 修发送记录显示 `[Markdown]` 而非真实内容
+  - 根因：带 @ 的消息会自动转 markdown，但 `recordSend` 的摘要只读 `body.content`
+  - 现象：面板历史里每条 @ 消息都只剩一个 `[Markdown]`，看不到自己发了什么
+  - 现在优先取 `markdown.content`，占位符仅用于卡片/媒体等真正无文本的情况
+- manifest.json: 版本 1.5.16
 
 ### 1.5.15
 
@@ -255,7 +263,16 @@
 
 QQ Gateway 协议、消息收发、Waifu 依赖、附件、引用、channel.v1 其余语义、installation_scope: device。
 
-## plugins/packages/external/connector_hub（1.1.0 -> 1.2.7）
+## plugins/packages/external/connector_hub（1.1.0 -> 1.2.8）
+
+### 1.2.8
+
+- 修群成员列表为空
+  - 根因：操作者昵称是纯零宽字符（`⁠​`），`cleanName()` 清理后得到空串，
+    又被 `name === ""` 直接跳过——于是明明发过言却不在列表里
+  - 现在回退为「成员 …后8位」，人仍在列表、可选、可 @
+- tests/members.test.js: 4 条断言（零宽昵称保留 / 排序 / 排除机器人 / token 格式）
+- manifest.json: 版本 1.2.8
 
 ### 1.2.7
 
