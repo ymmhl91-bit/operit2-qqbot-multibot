@@ -3,6 +3,7 @@ import { CHANNELS, PACKAGE, type Channel, type Connector, type ConnectorAccount,
 import type { Storage } from "../../../../types/storage.js";
 import { deleteStickers, importStickers, listStickers, STICKER_DIR, STICKER_DISPLAY_DIR } from "./stickers.js";
 import { defaultLabel, readAliases, writeAlias } from "./aliases.js";
+import { rosterOf, type GroupMember } from "./members.js";
 
 export const IPC = "connector-hub.console";
 const providers: Record<Channel, string> = { qq: "com.operit.qqbot_bundle", wechat: "com.operit.wechat_bot", feishu: "com.operit.feishu_bot" };
@@ -38,7 +39,8 @@ export type ConsoleRequest = Request | Manage | ({ action: "console_reply"; chan
   | { action: "stickers" }
   | { action: "sticker_import"; paths: string[] }
   | { action: "sticker_delete"; paths: string[] }
-  | { action: "rename"; conversationKey: string; label: string };
+  | { action: "rename"; conversationKey: string; label: string }
+  | { action: "members"; channel: Channel; conversationKey: string };
 
 async function bot<T>(channel: Channel, payload: object): Promise<T> {
   if (!CHANNELS.includes(channel)) throw Error("未知的外部渠道");
@@ -215,6 +217,11 @@ export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> 
     if (!Array.isArray(payload.paths) || payload.paths.length === 0) throw Error("请选择要删除的表情包");
     const removed = await deleteStickers(payload.paths.slice(0, 200));
     return { removed, ...(await stickerGroups()) };
+  }
+  if (payload.action === "members") {
+    // The roster comes from stored history: QQ exposes no member-list endpoint.
+    const existing = await history(payload.channel, { action: "history", channel: payload.channel, conversationKey: payload.conversationKey, limit: 50 });
+    return { members: rosterOf(existing, payload.channel) };
   }
   if (payload.action === "rename") {
     if (typeof payload.conversationKey !== "string" || payload.conversationKey === "") throw Error("缺少会话键");

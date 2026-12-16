@@ -22,6 +22,8 @@ export interface Message {
 }
 export interface HistoryMessage {
   messageId: string; authorName: string; text: string; timestamp: string; receivedAt: number;
+  /** Platform member id, needed to build an @ mention. */
+  authorId?: string;
   replyKey?: string; direction?: "outgoing"; media?: { kind: Media["kind"]; name?: string; downloadable?: boolean }[];
   delivery?: "accepted" | "rejected" | "unknown";
 }

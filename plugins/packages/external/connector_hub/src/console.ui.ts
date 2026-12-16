@@ -1,6 +1,7 @@
 import type { ComposeDslContext, ComposeNode, ComposePickedFile } from "../../../../types/compose-dsl";
 import { CHANNELS, type Channel, type Conversation, type History, type Media } from "./api.js";
 import { IPC, type ConsoleAttachment, type ConsoleDashboard, type ConsoleRequest, type Manage, type ManagementStatus, type StickerGroup } from "./service.js";
+import type { GroupMember } from "./members.js";
 import { consoleLayout, platforms } from "./console-layout.js";
 import qr from "./vendor/qrcode.js";
 
@@ -55,6 +56,9 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   // Rename draft: keyed by conversation so only one row is edited at a time.
   const [renameKey, setRenameKey] = ctx.useState("renameKey", "");
   const [renameDraft, setRenameDraft] = ctx.useState("renameDraft", "");
+  // Mention picker: only groups have a roster, and only markdown messages render it.
+  const [mentionOpen, setMentionOpen] = ctx.useState("mentionOpen", false);
+  const [members, setMembers] = ctx.useState<GroupMember[]>("members", []);
   const [notice, setNotice] = ctx.useState("notice", "");
   const [error, setError] = ctx.useState("error", "");
   const [busy, setBusy] = ctx.useState("busy", false);
@@ -81,6 +85,19 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
     await refresh();
     if (command.command === "test") setNotice("连接校验通过");
   }
+  /** Loads the roster for the open group; a private chat has none. */
+  async function loadMembers(): Promise<void> {
+    if (!selected || selected.scene !== "group") { setMembers([]); return; }
+    const result = await call<{ members: GroupMember[] }>({ action: "members", channel: selected.channel, conversationKey: selected.key });
+    setMembers(result.members);
+  }
+
+  /** Appends a mention token to the draft; QQ renders it only in markdown. */
+  function insertMention(member: GroupMember): void {
+    setDraft(`${draft}<@${member.id}> `);
+    setMentionOpen(false);
+  }
+
   /** Saves a display name; the conversation key and platform title are untouched. */
   async function saveRename(key: string, label: string): Promise<void> {
     await call({ action: "rename", conversationKey: key, label });
@@ -263,6 +280,30 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
       // Operator tag switch: on by default because the console speaks as the user.
       composer.push(flow("operator-tag", [button("toggle-as-user", asUser ? "已标记为用户操作" : "未标记为用户操作", () => setAsUser(!asUser), asUser ? "tonal" : "text", true, asUser ? "Check" : "Close"),
         sub("标记只给模型看，QQ 消息里不会出现")]));
+
+      // Mentions are a group-only affordance; QQ renders them in markdown messages.
+      if (selected.scene === "group") {
+        composer.push(flow("mention-row", [
+          button("mention", mentionOpen ? "收起成员" : "@ 群成员", () => run(async () => {
+            if (mentionOpen) { setMentionOpen(false); return; }
+            await loadMembers(); setMentionOpen(true);
+          }), mentionOpen ? "tonal" : "text", true, "AlternateEmail"),
+        ]));
+        if (mentionOpen) {
+          const panel: ComposeNode[] = members.length === 0
+            ? [empty("mention-empty", "PersonOff", "还没有可 @ 的成员", "群里有人发言后，这里会列出他们")]
+            : [ui.FlowRow({ key: "mention-list", fillMaxWidth: true, spacing: 6, runSpacing: 6 },
+                members.slice(0, 30).map(member => ui.Surface({ key: `mention-${member.id}`, shape: { cornerRadius: 99 },
+                  containerColor: colors.surfaceContainerHighest,
+                  ...(busy ? {} : { onClick: () => insertMention(member) }) },
+                  ui.Row({ padding: { horizontal: 12, vertical: 8 }, spacing: 6, verticalAlignment: "center" }, [
+                    icon("AlternateEmail", 14, colors.primary),
+                    text(member.name, "labelLarge", { maxLines: 1, overflow: "ellipsis" }),
+                  ]))))];
+          panel.push(sub("点选后插入 @；QQ 只在 markdown 消息里把它渲染成提及，纯文本会显示尖括号。发送时会自动切换。"));
+          composer.push(ui.Column({ key: "mention-panel", fillMaxWidth: true, spacing: 8 }, panel));
+        }
+      }
 
       composer.push(flow("send-actions", [
         button("sticker", stickerOpen ? "收起表情" : "表情包", () => run(async () => {

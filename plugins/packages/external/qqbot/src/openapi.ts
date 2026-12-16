@@ -139,6 +139,16 @@ export class QQOpenApi {
       if (body[field] !== undefined) body[field] = object(body[field], field);
     }
     if (params.content !== undefined) body.content = text(params.content, "content");
+    // A mention only renders inside a markdown message; in plain text QQ prints the
+    // angle brackets verbatim (verified against the live API). Callers therefore just
+    // write <@openid> and the message type follows automatically, so a mention can
+    // never silently degrade into literal text.
+    const mentionsSomeone = typeof body.content === "string" && /<@[^<>\s]+>/.test(body.content);
+    if (mentionsSomeone && params.msg_type === undefined && body.msg_type === undefined && body.media === undefined && body.card === undefined) {
+      body.markdown = { content: body.content as string };
+      delete body.content;
+      body.msg_type = 2;
+    }
     if (params.msg_type !== undefined) body.msg_type = params.msg_type;
     if (body.msg_type === undefined) body.msg_type = body.media !== undefined ? 7 : body.markdown !== undefined ? 2 : body.card !== undefined ? 8 : 0;
     integer(body.msg_type, "msg_type", 0, 8);
