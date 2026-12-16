@@ -3,7 +3,7 @@
 按主题组织，便于排查时快速定位。逐版本流水见 [CHANGES.md](CHANGES.md)。
 
 上游基线：`qqbot@1.4.2`、`connector_hub@1.1.0`（[AAswordman/Operit2](https://github.com/AAswordman/Operit2)）
-本仓库范围：`qqbot 1.4.2 → 1.5.14`、`connector_hub 1.1.0 → 1.2.4`
+本仓库范围：`qqbot 1.4.2 → 1.5.14`、`connector_hub 1.1.0 → 1.2.5`
 许可证：AGPL-3.0
 
 ---
@@ -380,6 +380,7 @@ await Tools.Chat.sendMessage({ ..., turn: { kind: "record_only" } });
 | v1.0.10 | `qqbot-1.5.10`（回复不再无条件引用） |
 | v1.0.12 | `qqbot-1.5.13`（逐气泡引用标记 / 引用开关与提示词） |
 | v1.0.13 | `qqbot-1.5.14` + `connector_hub-1.2.4`（面板主动发送 / 表情包 / 用户标签） |
+| v1.0.14 | `connector_hub-1.2.5`（表情包路径 / 主动发送不再误用过期 msg_id） |
 
 > 每个补丁版本单独建 Release，不往已发布的 Release 里追加资产。
 > v1.0.11 跳号：1.5.11 是废弃的「模型主动调工具」方案，未发行，发行号一并跳过以免混淆。

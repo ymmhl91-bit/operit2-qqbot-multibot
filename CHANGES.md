@@ -242,7 +242,21 @@
 
 QQ Gateway 协议、消息收发、Waifu 依赖、附件、引用、channel.v1 其余语义、installation_scope: device。
 
-## plugins/packages/external/connector_hub（1.1.0 -> 1.2.4）
+## plugins/packages/external/connector_hub（1.1.0 -> 1.2.5）
+
+### 1.2.5
+
+- 修表情包导入失败（`Permission denied (os error 13)`）
+  - 根因：插件文件 API 把裸 `/sdcard/...` 解析到**包私有 data 目录**，写进去的文件用户永远看不到
+  - 改为 `/virtual/android/sdcard/Download/qqbot_stickers`（共享存储挂载）
+  - 界面仍显示 `/sdcard/Download/qqbot_stickers`，不给用户看内部挂载名
+  - tests/stickers.test.js 新增，钉住这个路径；改回 `/sdcard` 立刻失败
+- 修手动发送“提示已接受但对方收不到”
+  - 根因：面板的 `target` 几乎总非空（`latestReplyKey` 一直存在），所以**永远走 `console_reply`**；
+    那条路径带 `msg_id`，QQ 对超出窗口的 `msg_id` **返回 200 后静默丢弃**，面板读到的就是成功
+  - 改为：只有显式选「引用」才走被动回复，普通消息一律走主动 `send`
+  - 提示文案同步区分“平台已接受”（引用回复）与“已主动发送”
+- tests/stickers.test.js: 7 条断言（路径、过滤、导入、重名不覆盖、删除范围、发送分支）
 
 ### 1.2.4
 
