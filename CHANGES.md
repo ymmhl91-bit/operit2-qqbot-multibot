@@ -4,7 +4,48 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.10）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.13）
+
+### 1.5.13
+
+- 发行版：代码与 1.5.12 完全相同，仅 `manifest.json` 递增版本号
+  - 递增原因：1.5.12 是设备上的调试号，发行号与之区分，避免「设备上跑的到底是调试包还是发行包」说不清
+  - Release: v1.0.12（跳过 11，避免与已废弃的 1.5.11 混淆）
+
+### 1.5.12
+
+- 引用改为**逐气泡标记**，由模型决定、程序执行
+  - 现象：一次回复被 Waifu 拆成多个气泡，几个气泡**全部**带上引用框；关掉引用后又一个都不带
+  - 根因：引用粒度是「一次模型回复」，而用户看到的是「多个气泡」。模型端一次决定只能落到整段回复上，
+    无法表达「这一句引用、下一句不引用」
+  - 做法：模型在**每个气泡开头**必须写标记，程序剥离标记并按标记发送
+    - `[[quote]]` 引用用户本条消息；`[[quote:ref]]` 引用用户引用的那条；`[[quote:no]]` 不引用
+    - 规则写进模型上下文（`[引用规则]` 段），要求每条必写、不能留空；**没写标记的气泡按不引用处理**
+    - 标记对用户不可见
+- src/messages.ts: `ReplyTextStream` 支持引用标记
+  - 新增 `QuoteTarget` 类型（`"none" | "user" | "ref"`）与 `quote` 字段、`takeQuote()`
+  - `push()` 解析并剥离标记，处理**跨分片**情况：标记被切成两半时暂存前缀，等下一片拼接后再判定
+  - `takeQuote()` 在每次取用时重置为 `none`，保证**每个气泡独立决定**，不会延续上一个气泡的选择
+- src/service.ts: 上下文注入与发送校验
+  - 回复前构造 `[引用规则]` 段注入 `request.input.text`；`config.allowQuote` 为 false 时整段不注入
+  - `config.quotePrompt` 非空时追加在规则之后，作为用户自定义提示词
+  - 发送段：`const marked = rendered.takeQuote(); const decided = config.allowQuote ? marked : "none";`
+    —— 开关关闭时标记仍被消费（避免残留影响下一个气泡），但不生效
+- src/model.ts: `AutoReplyConfig` 新增 `allowQuote: boolean`（默认 `true`）与 `quotePrompt: string`（默认 `""`）
+- src/ui/settings.ui.ts: 「允许引用回复」开关 + 开关打开时条件渲染「引用附加提示词（可选）」输入框
+- src/tools.ts: `qqbot_add_bot` / `qqbot_update_bot` 的 JSON schema 补 `allow_quote` / `quote_prompt`
+  - 根因：schema 缺这两个参数时，工具层直接报 `Unknown tool parameter` 并丢弃，
+    设置页怎么保存都存不住——这是「关闭引用无法落盘」的真正原因
+- tests/reference.test.js: 扩到 11 条断言
+  - 标记解析与剥离 / 无标记默认不引用 / 跨分片标记 / 每气泡重置 /
+    连接器回复跟随 `ref_msg_idx` / **开关关闭时标记不生效** / 开关与提示词落盘
+  - 落盘断言读真实配置文件而非常量，避免「测试通过但磁盘没变」
+- manifest.json: 版本 1.5.12
+
+### 1.5.11
+
+- 已废弃：本版尝试用「新增工具让模型主动调用」表达引用意图，粒度对不上气泡，被 1.5.12 的逐气泡标记取代
+  - 保留此条仅为记录决策痕迹，不描述废弃方案细节
 
 ### 架构: 单账号 -> 多账号
 

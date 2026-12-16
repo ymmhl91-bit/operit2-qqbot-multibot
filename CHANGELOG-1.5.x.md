@@ -3,7 +3,7 @@
 按主题组织，便于排查时快速定位。逐版本流水见 [CHANGES.md](CHANGES.md)。
 
 上游基线：`qqbot@1.4.2`、`connector_hub@1.1.0`（[AAswordman/Operit2](https://github.com/AAswordman/Operit2)）
-本仓库范围：`qqbot 1.4.2 → 1.5.10`、`connector_hub 1.1.0 → 1.2.3`
+本仓库范围：`qqbot 1.4.2 → 1.5.13`、`connector_hub 1.1.0 → 1.2.3`
 许可证：AGPL-3.0
 
 ---
@@ -238,6 +238,56 @@ if (key === "ref_msg_idx") result.referencedMessageIndex = index; // 被引用�
 **修复**：仅在 `referencedMessageIndex` 存在时才带 `message_reference`，
 即用户主动引用某条消息时才跟随引用；调用方显式传入的 `message_reference` 仍优先。
 
+---
+
+## 七之三、逐气泡引用标记（1.5.12）
+
+七之二修掉的是「每条回复都引用自己」。但那之后引用粒度仍然不对：
+
+**现象**：一次回复被 Waifu 拆成多个气泡时，几个气泡**全部**带上引用框；
+把开关关掉，又一个都不带——中间没有「这一句引用、下一句不引用」的余地。
+
+**根因**：引用粒度是「一次模型回复」，用户看到的却是「多个气泡」。
+模型端一次决定只能落到整段回复上，无法按气泡表达。
+
+**做法**：把决定权下移到气泡，模型标注、程序执行。
+
+模型在**每个气泡开头**必须写标记：
+
+| 标记 | 含义 |
+|---|---|
+| `[[quote]]` | 引用用户本条消息 |
+| `[[quote:ref]]` | 引用用户引用的那条消息 |
+| `[[quote:no]]` | 不引用 |
+
+规则写进模型上下文（`[引用规则]` 段），要求每条必写、不能留空；
+**没写标记的气泡按不引用处理**。标记由程序剥离，用户看不到。
+
+```ts
+// messages.ts: 每个气泡各自决定，取用后重置
+takeQuote(): QuoteTarget { const decided = this.quote; this.quote = "none"; return decided; }
+
+// service.ts: 开关关闭时标记仍被消费，但不生效
+const marked = rendered.takeQuote();
+const decided = config.allowQuote ? marked : "none";
+```
+
+**实现要点**：
+
+| 位置 | 处理 |
+|---|---|
+| `ReplyTextStream.push()` | 解析并剥离标记；标记被切成两半时暂存前缀，等下一片拼接后再判定 |
+| `ReplyTextStream.takeQuote()` | 每气泡重置为 `none`，不延续上一个气泡的选择 |
+| `service.ts` 上下文 | `allowQuote` 为 false 时整段 `[引用规则]` 不注入；`quotePrompt` 非空则追加其后 |
+| `service.ts` 发送段 | 开关关闭时消费标记但强制 `"none"`，避免残留影响下一气泡 |
+
+**开关与提示词**：
+
+- `AutoReplyConfig.allowQuote`（默认 `true`）、`quotePrompt`（默认 `""`）
+- 设置页「允许引用回复」开关，打开时条件渲染「引用附加提示词（可选）」
+- `qqbot_add_bot` / `qqbot_update_bot` 的 JSON schema 补 `allow_quote` / `quote_prompt`
+  —— schema 缺这两个参数时工具层直接丢弃，是「关闭引用存不住」的真正原因
+
 ## 八、正确的多机器人调用顺序
 
 ```text
@@ -273,6 +323,7 @@ if (key === "ref_msg_idx") result.referencedMessageIndex = index; // 被引用�
 | `credential.test.js` | 拒绝的 secret 仍落盘 / 错误信息含 QQ 原因与错误码 / 后续编辑保留凭据 |
 | `persist.test.js` | 模拟「只有顶层赋值才调度写入」的宿主，验证三种嵌套编辑都落盘、重启后仍在 |
 | `sessions.test.js` | 会话枚举 / 按 bot 过滤 / 未知 bot_id 拒绝 / 304076 文案 / 11255 两分支 / 成功回显 sentBy |
+| `reference.test.js` | 标记解析与剥离 / 无标记默认不引用 / 跨分片标记 / 每气泡重置 / 连接器跟随 `ref_msg_idx` / 开关关闭时标记不生效 / 开关与提示词落盘（11 条断言） |
 | `realconfig.test.js` | 真实配置迁移校验（需自行传入路径，手动运行） |
 
 ---
@@ -291,8 +342,10 @@ if (key === "ref_msg_idx") result.referencedMessageIndex = index; // 被引用�
 | v1.0.8 | `qqbot-1.5.7` + `1.5.8`（会话枚举 / 报错文案 / 使用规范） |
 | v1.0.9 | `qqbot-1.5.9`（sentBy） |
 | v1.0.10 | `qqbot-1.5.10`（回复不再无条件引用） |
+| v1.0.12 | `qqbot-1.5.13`（逐气泡引用标记 / 引用开关与提示词） |
 
 > 每个补丁版本单独建 Release，不往已发布的 Release 里追加资产。
+> v1.0.11 跳号：1.5.11 是废弃的「模型主动调工具」方案，未发行，发行号一并跳过以免混淆。
 
 ---
 
