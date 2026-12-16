@@ -263,7 +263,16 @@
 
 QQ Gateway 协议、消息收发、Waifu 依赖、附件、引用、channel.v1 其余语义、installation_scope: device。
 
-## plugins/packages/external/connector_hub（1.1.0 -> 1.2.8）
+## plugins/packages/external/connector_hub（1.1.0 -> 1.2.9）
+
+### 1.2.9
+
+- 修群成员列表仍为空（1.2.8 未修完）
+  - 根因：`history()` 把每条消息投影到固定字段表，`authorId` 不在其中被丢掉；
+    `rosterOf` 拿不到 id 就全部跳过，所以列表永远是空的
+  - 1.2.8 的单元测试直接测 `rosterOf`，跳过了 `history()` 的投影，因此没抓到
+  - 新增 `members-ipc.test.js` 走真实 `consoleRequest` 路径
+- manifest.json: 版本 1.2.9
 
 ### 1.2.8
 
