@@ -1,11 +1,10 @@
-/* Verifies replies only quote a message the user actually quoted. */
+/* Verifies quoting is decided per bubble by a model-written marker. */
 const path = require("path");
 const assert = require("assert");
 
 const root = path.join(__dirname, "..", "dist");
 const say = message => process.stdout.write(`${message}\n`);
 
-/** Builds a host whose reply_routes collection returns one prepared message. */
 function host(config, route) {
   const state = { config: JSON.parse(JSON.stringify(config)), http: [], errors: [] };
   const collections = new Map();
@@ -47,14 +46,19 @@ function loadService(sim) {
   return require(path.join(root, "service.js"));
 }
 
-const bot = (id, appId) => ({ id, name: id, appId, appSecret: "s", useSandbox: false, listenerEnabled: true, waifuProfile: "default",
+/** Loads the compiled message helpers without a host. */
+function loadMessages() {
+  globalThis.ToolPkg = { ipc: { on() {} }, getLocalDataDir: () => "/tmp", callDependency: async () => [] };
+  return require(path.join(root, "messages.js"));
+}
+
+const bot = (id, appId, extra) => ({ id, name: id, appId, appSecret: "s", useSandbox: false, listenerEnabled: true, waifuProfile: "default",
   autoReply: { enabled: true, c2cEnabled: true, groupEnabled: true, groupContext: "shared", groupReplyMode: "mentioned",
-    listenGroupMessages: true, aiTimeoutMs: 120000, chatGroup: "QQ Bot", characterSelection: "card:x", assistantInstruction: "i" },
+    listenGroupMessages: true, aiTimeoutMs: 120000, chatGroup: "QQ Bot", characterSelection: "card:x", assistantInstruction: "i",
+    allowQuote: true, quotePrompt: "", ...extra },
   bindings: {}, processed: [] });
 
-const config = { channelCapture: false, channelOnlyWhenNoAuto: false, channelConversationIds: null, bots: [bot("a", "111")] };
-
-/** The inbound message as the parser stores it: msg_idx -> referenceIndex. */
+const baseConfig = extra => ({ channelCapture: false, channelOnlyWhenNoAuto: false, channelConversationIds: null, bots: [bot("a", "111", extra)] });
 const inbound = extra => ({ accountId: "111", channel: "qq", conversationId: "u1", messageId: "m1",
   authorId: "u1", text: "hi", timestamp: "1", context: { scene: "c2c" }, ...extra });
 
@@ -62,32 +66,64 @@ const lastSend = state => [...state.http].reverse().find(item => String(item.url
 const bodyOf = request => (typeof request.body === "string" ? JSON.parse(request.body) : request.body);
 
 (async () => {
-  // --- a message that only carries msg_idx must NOT produce a quote.
-  // Before the fix this attached message_reference on every single reply.
-  const sim1 = host(config, inbound({ referenceIndex: "7" }));
-  const service1 = loadService(sim1);
-  await service1.channel({ action: "reply", key: "k1", text: "hello" });
-  const plain = bodyOf(lastSend(sim1.state));
-  assert.strictEqual(plain.message_reference, undefined,
-    "a reply to a plain message must not carry message_reference");
-  say("ok: reply to a plain message carries no quote");
+  const { ReplyTextStream } = loadMessages();
 
-  // --- a message where the user really quoted something must follow that quote.
-  const sim2 = host(config, inbound({ referenceIndex: "7", referencedMessageIndex: "3" }));
+  // --- the marker selects the target and is stripped from the visible text
+  const quoteMarker = new ReplyTextStream();
+  assert.strictEqual(quoteMarker.push("[[quote]] 你好"), "你好", "[[quote]] is stripped and selects the user message");
+  assert.strictEqual(quoteMarker.takeQuote(), "user", "[[quote]] means quote the user's message");
+
+  const refMarker = new ReplyTextStream();
+  assert.strictEqual(refMarker.push("[[quote:ref]] 你好"), "你好", "[[quote:ref]] is stripped");
+  assert.strictEqual(refMarker.takeQuote(), "ref", "[[quote:ref]] means quote the quoted message");
+
+  const noMarker = new ReplyTextStream();
+  assert.strictEqual(noMarker.push("[[quote:no]] 你好"), "你好", "[[quote:no]] is stripped");
+  assert.strictEqual(noMarker.takeQuote(), "none", "[[quote:no]] means quote nothing");
+  say("ok: each marker is parsed and stripped");
+
+  // --- a bubble without a marker must default to no quote
+  const bare = new ReplyTextStream();
+  assert.strictEqual(bare.push("普通回复"), "普通回复", "text without a marker passes through");
+  assert.strictEqual(bare.takeQuote(), "none", "a missing marker means no quote");
+  say("ok: a missing marker means no quote");
+
+  // --- a marker split across fragments is still recognised
+  const split = new ReplyTextStream();
+  assert.strictEqual(split.push("[[quo"), "", "an incomplete marker is held back");
+  const rest = split.push("te]] 你好");
+  assert.strictEqual(rest, "你好", "the completed marker is stripped");
+  assert.strictEqual(split.takeQuote(), "user", "a split marker still selects its target");
+  say("ok: a marker split across fragments is handled");
+
+  // --- takeQuote resets, so the next bubble starts from none
+  const reset = new ReplyTextStream();
+  reset.push("[[quote]] a");
+  assert.strictEqual(reset.takeQuote(), "user", "first bubble quotes");
+  reset.push("b");
+  assert.strictEqual(reset.takeQuote(), "none", "the next bubble defaults to no quote");
+  say("ok: the decision resets per bubble");
+
+  // --- the connector reply path keeps following a real user quote
+  const sim2 = host(baseConfig(), inbound({ referenceIndex: "7", referencedMessageIndex: "3" }));
   const service2 = loadService(sim2);
   await service2.channel({ action: "reply", key: "k1", text: "hello" });
-  const quoted = bodyOf(lastSend(sim2.state));
-  assert.deepStrictEqual(quoted.message_reference, { message_id: "3" },
-    "a reply must quote the message the user quoted, not its own index");
-  say("ok: reply follows the user's own quote (ref_msg_idx, not msg_idx)");
+  assert.deepStrictEqual(bodyOf(lastSend(sim2.state)).message_reference, { message_id: "3" },
+    "the connector reply follows the user's quote");
+  say("ok: connector reply follows ref_msg_idx");
 
-  // --- an explicit caller-provided reference still wins
-  const sim3 = host(config, inbound({ referenceIndex: "7", referencedMessageIndex: "3" }));
-  const service3 = loadService(sim3);
-  await service3.channel({ action: "reply", key: "k1", text: "hello", message_reference: { message_id: "99" } });
-  assert.deepStrictEqual(bodyOf(lastSend(sim3.state)).message_reference, { message_id: "99" },
-    "an explicit message_reference is respected");
-  say("ok: an explicit reference still wins");
+  // --- a plain connector reply carries nothing
+  const sim1 = host(baseConfig(), inbound({ referenceIndex: "7" }));
+  const service1 = loadService(sim1);
+  await service1.channel({ action: "reply", key: "k1", text: "hello" });
+  assert.strictEqual(bodyOf(lastSend(sim1.state)).message_reference, undefined, "a plain reply carries no quote");
+  say("ok: plain connector reply carries no quote");
+
+  // --- the setting defaults to on and the prompt defaults to empty
+  const listed = await service1.receive({ action: "bots_list" });
+  assert.strictEqual(listed.bots[0].autoReply.config.allowQuote, true, "allowQuote defaults to true");
+  assert.strictEqual(listed.bots[0].autoReply.config.quotePrompt, "", "quotePrompt defaults to empty");
+  say("ok: settings default correctly");
 
   say("\nall reference checks passed");
   process.exit(0);

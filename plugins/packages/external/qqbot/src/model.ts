@@ -16,6 +16,22 @@ export interface AutoReplyConfig {
   chatGroup: string;
   characterSelection: string;
   assistantInstruction: string;
+  /**
+   * Whether the reply may quote a message the user quoted.
+   *
+   * Upstream always attached the quoted index, which made every reply carry a
+   * quote box. Quoting is now the model's choice: this switch exposes the quoted
+   * content in the reply context, and only when it is on does the send path
+   * forward a reference. Off means plain replies, never a forced quote.
+   */
+  allowQuote: boolean;
+  /**
+   * Extra instruction injected only when a reply is going to quote something.
+   *
+   * The user edits this in the settings page; it is appended to the reply context
+   * so the model knows the quote exists and how to treat it.
+   */
+  quotePrompt: string;
 }
 
 /** One QQ application. Each entry owns its own Gateway, queue, reply loop and role. */
@@ -79,9 +95,9 @@ export interface SendParams {
 }
 export interface ConfigureParams { bot_id?: string; app_id?: string; app_secret?: string; use_sandbox?: boolean; listener_enabled?: boolean; test_connection?: boolean; restart_service?: boolean }
 export interface ReceiveParams { bot_id?: string; limit?: number; consume?: boolean; scene?: Scene; event_type?: string; include_raw?: boolean; auto_start?: boolean }
-export interface AutoReplyParams { bot_id?: string; group_context?: "shared" | "member"; group_reply_mode?: "mentioned" | "all"; listen_group_messages?: boolean; enabled?: boolean; c2c_enabled?: boolean; group_enabled?: boolean; ai_timeout_ms?: number; chat_group?: string; character_selection?: string; assistant_instruction?: string; waifu_profile?: string; start_now?: boolean }
+export interface AutoReplyParams { bot_id?: string; group_context?: "shared" | "member"; group_reply_mode?: "mentioned" | "all"; listen_group_messages?: boolean; allow_quote?: boolean; quote_prompt?: string; enabled?: boolean; c2c_enabled?: boolean; group_enabled?: boolean; ai_timeout_ms?: number; chat_group?: string; character_selection?: string; assistant_instruction?: string; waifu_profile?: string; start_now?: boolean }
 /** Creates a bot; every field except the credentials is optional. */
-export interface BotAddParams { name?: string; app_id: string; app_secret: string; use_sandbox?: boolean; listener_enabled?: boolean; waifu_profile?: string; character_selection?: string; chat_group?: string; assistant_instruction?: string; c2c_enabled?: boolean; group_enabled?: boolean; group_context?: "shared" | "member"; group_reply_mode?: "mentioned" | "all"; listen_group_messages?: boolean; ai_timeout_ms?: number; start?: boolean; test_connection?: boolean }
+export interface BotAddParams { name?: string; app_id: string; app_secret: string; use_sandbox?: boolean; listener_enabled?: boolean; waifu_profile?: string; character_selection?: string; chat_group?: string; assistant_instruction?: string; c2c_enabled?: boolean; group_enabled?: boolean; group_context?: "shared" | "member"; group_reply_mode?: "mentioned" | "all"; listen_group_messages?: boolean; allow_quote?: boolean; quote_prompt?: string; ai_timeout_ms?: number; start?: boolean; test_connection?: boolean }
 /** Patches one bot; omitted fields keep their current values. */
 export interface BotUpdateParams extends Omit<BotAddParams, "app_id" | "app_secret" | "start" | "test_connection"> { bot_id: string; app_id?: string; app_secret?: string; start?: boolean; test_connection?: boolean; enabled?: boolean }
 export interface BotTargetParams { bot_id?: string }
@@ -154,7 +170,7 @@ export function defaultConfig(): Config {
 
 /** Supplies the per-bot defaults that older single-account configs and new bots share. */
 export function defaultAutoReply(): AutoReplyConfig {
-  return { enabled: false, c2cEnabled: true, groupEnabled: true, groupContext: "shared", groupReplyMode: "mentioned", listenGroupMessages: true, aiTimeoutMs: 120000, chatGroup: "QQ Bot", characterSelection: "", assistantInstruction: "请直接回复 QQ 用户，不要输出内部思考或工具执行过程。" };
+  return { enabled: false, c2cEnabled: true, groupEnabled: true, groupContext: "shared", groupReplyMode: "mentioned", listenGroupMessages: true, aiTimeoutMs: 120000, chatGroup: "QQ Bot", characterSelection: "", assistantInstruction: "请直接回复 QQ 用户，不要输出内部思考或工具执行过程。", allowQuote: true, quotePrompt: "" };
 }
 
 /** Creates stable, collision-resistant local identity for one added bot. */

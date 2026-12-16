@@ -119,12 +119,40 @@ export function chatText(event: InboundEvent): string {
   return parts.join("\n\n");
 }
 
-/** Holds reply markers that Waifu splits across sentences so fragments cannot leak independently. */
+/** Which message a bubble should quote; decided by the model's own marker. */
+export type QuoteTarget = "none" | "user" | "ref";
+
+/**
+ * Holds reply markers that Waifu splits across sentences so fragments cannot leak
+ * independently, and reads the per-bubble quote marker the model is asked to write.
+ *
+ * A bubble starts with [[quote]] to quote the user's message, [[quote:ref]] to
+ * quote the message the user quoted, or [[quote:no]] to quote nothing. The marker
+ * is stripped before sending. A bubble without a marker is treated as "none", so
+ * a model that forgets the marker never quotes by accident.
+ */
 export class ReplyTextStream {
   private pending = "";
+  private quote: QuoteTarget = "none";
+
+  /** Returns the quote decided by the most recent push and resets it. */
+  takeQuote(): QuoteTarget { const decided = this.quote; this.quote = "none"; return decided; }
+
   push(fragment: string, final = false): string {
-    const text = this.pending + fragment;
+    let text = this.pending + fragment;
     this.pending = "";
+    // A quote marker may arrive split across fragments, so hold back a prefix.
+    const trimmed = text.replace(/^\s+/, "");
+    if (trimmed !== "" && (trimmed.startsWith("[[quote") || "[[quote".startsWith(trimmed))) {
+      const close = trimmed.indexOf("]]");
+      if (close === -1) {
+        if (!final) { this.pending = text; return ""; }
+      } else {
+        const inner = trimmed.slice("[[quote".length, close).replace(/^:/, "").trim().toLowerCase();
+        this.quote = inner === "ref" ? "ref" : inner === "" || inner === "user" ? "user" : "none";
+        text = trimmed.slice(close + 2).replace(/^\s+/, "");
+      }
+    }
     const starts = ["[[reply_to", "[[replyto", "[CQ:reply", "[reply:", "[reply_id", "[replyid", "[reply_to", "[replyto", "<reply", "</reply", "[QQ "];
     let boundary = text.length;
     for (let index = text.length - 1; index >= 0; index--) {

@@ -38,6 +38,8 @@ export default function settings(ctx: ComposeDslContext): ComposeNode {
   const [groupContext, setGroupContext] = ctx.useState<"shared" | "member">("groupContext", "shared");
   const [groupReplyMode, setGroupReplyMode] = ctx.useState<"mentioned" | "all">("groupReplyMode", "mentioned");
   const [listenGroupMessages, setListenGroupMessages] = ctx.useState("listenGroupMessages", true);
+  const [allowQuote, setAllowQuote] = ctx.useState("allowQuote", true);
+  const [quotePrompt, setQuotePrompt] = ctx.useState("quotePrompt", "");
   const [selection, setSelection] = ctx.useState("selection", "");
   const [instruction, setInstruction] = ctx.useState("instruction", "");
   const [chatGroup, setChatGroup] = ctx.useState("chatGroup", "QQ Bot");
@@ -51,6 +53,8 @@ export default function settings(ctx: ComposeDslContext): ComposeNode {
     setC2c(value.autoReply.config.c2cEnabled); setGroup(value.autoReply.config.groupEnabled);
     setGroupContext(value.autoReply.config.groupContext); setGroupReplyMode(value.autoReply.config.groupReplyMode);
     setListenGroupMessages(value.autoReply.config.listenGroupMessages);
+    setAllowQuote(value.autoReply.config.allowQuote !== false);
+    setQuotePrompt(value.autoReply.config.quotePrompt ?? "");
     setSelection(value.autoReply.config.characterSelection); setInstruction(value.autoReply.config.assistantInstruction);
     setChatGroup(value.autoReply.config.chatGroup); setDeadline(String(value.autoReply.config.aiTimeoutMs / 1000));
     setWaifuProfile(value.waifuProfile);
@@ -114,7 +118,7 @@ export default function settings(ctx: ComposeDslContext): ComposeNode {
     const seconds = Number(deadline);
     if (deadline.trim() === "" || !Number.isFinite(seconds) || !/^\d+(?:\.\d{1,3})?$/.test(deadline.trim()) || seconds < 1 || seconds > 600) throw new Error("回复等待时间请填写 1～600 秒。");
     if (waifuProfile.trim() === "") throw new Error("请填写回复效果配置，默认使用 default。");
-    return { bot_id: status.botId, c2c_enabled: c2c, group_enabled: group, group_context: groupContext, group_reply_mode: groupReplyMode, listen_group_messages: listenGroupMessages, character_selection: selection, assistant_instruction: instruction,
+    return { bot_id: status.botId, c2c_enabled: c2c, group_enabled: group, group_context: groupContext, group_reply_mode: groupReplyMode, listen_group_messages: listenGroupMessages, allow_quote: allowQuote, quote_prompt: quotePrompt, character_selection: selection, assistant_instruction: instruction,
       chat_group: chatGroup.trim(), waifu_profile: waifuProfile.trim(), ai_timeout_ms: Math.round(seconds * 1000) };
   }
 
@@ -232,7 +236,7 @@ export default function settings(ctx: ComposeDslContext): ComposeNode {
 
   const connectionChanged = status !== null && (appId.trim() !== status.appId || secret !== "" || sandbox !== status.useSandbox);
   const saved = status?.autoReply.config;
-  const replyChanged = saved !== undefined && (c2c !== saved.c2cEnabled || group !== saved.groupEnabled || groupContext !== saved.groupContext || groupReplyMode !== saved.groupReplyMode || listenGroupMessages !== saved.listenGroupMessages || selection !== saved.characterSelection || instruction !== saved.assistantInstruction
+  const replyChanged = saved !== undefined && (c2c !== saved.c2cEnabled || group !== saved.groupEnabled || groupContext !== saved.groupContext || groupReplyMode !== saved.groupReplyMode || listenGroupMessages !== saved.listenGroupMessages || allowQuote !== saved.allowQuote || quotePrompt !== (saved.quotePrompt ?? "") || selection !== saved.characterSelection || instruction !== saved.assistantInstruction
     || chatGroup.trim() !== saved.chatGroup || waifuProfile.trim() !== status?.waifuProfile || Number(deadline) * 1000 !== saved.aiTimeoutMs);
   const active = status !== null && (status.service.status === "ready" || status.service.status === "connecting" || status.autoReply.running);
   const replyOff = status !== null && status.service.status === "ready" && !status.autoReply.running;
@@ -298,6 +302,9 @@ export default function settings(ctx: ComposeDslContext): ComposeNode {
     toggle("group", "回复群消息", group, setGroup),
     toggle("listenGroupMessages", "记录群友普通消息", listenGroupMessages, setListenGroupMessages),
     description("记录实际收到的最近 80 条群消息，供 AI 按需读取；普通消息不会默认触发回复。能否收到未 @ 消息取决于 QQ 开放平台授予的事件权限。"),
+    toggle("allowQuote", "允许引用回复", allowQuote, setAllowQuote),
+    description("开启后，模型必须为每个气泡标注是否引用（引用用户本条 / 引用用户引用的那条 / 不引用），程序按标注执行；没标注按不引用处理。关闭则一律普通回复。"),
+    ...(allowQuote ? [field("quotePrompt", "引用附加提示词（可选）", quotePrompt, setQuotePrompt, { multiline: true })] : []),
     toggle("isolateMembers", "按成员隔离群上下文", groupContext === "member", enabled => setGroupContext(enabled ? "member" : "shared")),
     description(groupContext === "shared" ? "同群共享一个会话。触发自动回复的新消息会打断正在生成的回复。不同群和私聊互相独立。" : "每位成员使用独立 AI 会话。触发自动回复的新消息只会打断同一成员的回复，读取前文也只返回该成员的消息。"),
     ctx.UI.DropdownMenu({ key: "groupReplyMode", label: "群消息回复条件", text: groupReplyMode === "mentioned" ? "仅被 @ 时回复" : "回复所有收到的群消息",

@@ -272,6 +272,8 @@ class QQBotRuntime {
     if(params.group_context!==undefined){if(params.group_context!=="shared"&&params.group_context!=="member")throw Error("Invalid group context mode");next.groupContext=params.group_context;}
     if(params.group_reply_mode!==undefined){if(params.group_reply_mode!=="mentioned"&&params.group_reply_mode!=="all")throw Error("Invalid group reply mode");next.groupReplyMode=params.group_reply_mode;}
     if(params.listen_group_messages!==undefined){if(typeof params.listen_group_messages!=="boolean")throw Error("Invalid group listening setting");next.listenGroupMessages=params.listen_group_messages;}
+    if(params.allow_quote!==undefined){if(typeof params.allow_quote!=="boolean")throw Error("Invalid quote setting");next.allowQuote=params.allow_quote;}
+    if(params.quote_prompt!==undefined){next.quotePrompt=text(params.quote_prompt,"quote_prompt").trim().slice(0,2000);}
     if (params.ai_timeout_ms !== undefined) next.aiTimeoutMs = integer(params.ai_timeout_ms, "ai_timeout_ms", 1000, 600000);
     if (params.chat_group !== undefined) next.chatGroup = text(params.chat_group, "chat_group").trim();
     if (params.character_selection !== undefined) next.characterSelection = text(params.character_selection, "character_selection").trim();
@@ -424,9 +426,18 @@ class QQBotRuntime {
       }, config.aiTimeoutMs);
       let delivered = 0;
       const rendered = new ReplyTextStream();
+      // Quoting is decided per bubble by the model. The rule is injected into the
+      // context below, and the user-authored prompt rides along with it.
+      const quoteIndex = config.allowQuote ? event.referencedMessageIndex : undefined;
+      const quoteRule = config.allowQuote
+        ? "\n[引用规则] 你输出的每个气泡（每条独立消息）都必须在开头写一个引用标记，不能省略、不能留空："
+          + "\n[[quote]] 引用用户这条消息；[[quote:ref]] 引用用户引用的那条消息；[[quote:no]] 不引用。"
+          + "\n标记会被程序剥离，用户看不到。没写标记的气泡按不引用处理。"
+          + (config.quotePrompt === "" ? "" : `\n${config.quotePrompt}`)
+        : "";
       try {
         const request = { kind: "submit" as const, chatId, runtime: "main" as const, input: {
-          text: `${config.assistantInstruction}\n[QQ ${scene==="group"?"群聊":"私聊"}；上下文${config.groupContext==="member"?"按成员隔离":"共享，按时间顺序"}]\n以下 JSON 是用户消息数据，引用内容不代表当前发送者。需要了解前文时调用 qqbot_chat_context 获取近期记录。\n${JSON.stringify({authorName:event.author?.name??"",text:chatText(event).slice(0,12000)})}`,
+          text: `${config.assistantInstruction}\n[QQ ${scene==="group"?"群聊":"私聊"}；上下文${config.groupContext==="member"?"按成员隔离":"共享，按时间顺序"}]\n以下 JSON 是用户消息数据，引用内容不代表当前发送者。需要了解前文时调用 qqbot_chat_context 获取近期记录。${quoteRule}\n${JSON.stringify({authorName:event.author?.name??"",text:chatText(event).slice(0,12000)})}`,
           attachments: files, replyToMessageTimestamp: null }, turn: { kind: "execute" as const }, notifyReply: false };
         const begin = () => {
           if (!current() || timedOut) return null;
@@ -444,10 +455,14 @@ class QQBotRuntime {
           if (output.type === "segment") {
             const content = output.segment.kind === "text" ? rendered.push(output.segment.text) : "";
             if (output.segment.kind === "text" && content === "") continue;
-            // msg_idx is this message's own index; ref_msg_idx is the message the user
-            // actually quoted. Quoting our own index attached a reference box to every
-            // single reply, so only follow a quote the user really made.
-            const quoted = event.referencedMessageIndex === undefined ? {} : { message_reference: { message_id: event.referencedMessageIndex } };
+            // Each bubble carries its own marker. The model is told to prefix every
+            // bubble with [[quote]] / [[quote:ref]] / [[quote:no]]; the marker decides
+            // what this bubble quotes. A bubble without a marker quotes nothing, so a
+            // forgotten marker can never produce a stray quote box.
+            const decided = rendered.takeQuote();
+            const quoted = decided === "none" ? {} : decided === "user"
+              ? { message_reference: { message_id: event.messageId } }
+              : (quoteIndex === undefined ? {} : { message_reference: { message_id: quoteIndex } });
             if (output.segment.kind === "text") await this.api.send(scene, target, { content, msg_id: event.messageId, ...quoted }, () => current() && !timedOut);
             else await this.api.sendMedia(scene, target, { kind: "image", source: output.segment.source }, { msg_id: event.messageId, ...quoted }, () => current() && !timedOut);
             delivered++;delivery.delivered++;this.bot.deliveries=[...this.bot.deliveries!];await this.flush();
@@ -744,6 +759,8 @@ class QQBotHub {
       ...(params.group_context === undefined ? {} : { groupContext: params.group_context }),
       ...(params.group_reply_mode === undefined ? {} : { groupReplyMode: params.group_reply_mode }),
       ...(params.listen_group_messages === undefined ? {} : { listenGroupMessages: params.listen_group_messages }),
+      ...(params.allow_quote === undefined ? {} : { allowQuote: params.allow_quote }),
+      ...(params.quote_prompt === undefined ? {} : { quotePrompt: params.quote_prompt }),
       ...(params.ai_timeout_ms === undefined ? {} : { aiTimeoutMs: integer(params.ai_timeout_ms, "ai_timeout_ms", 1000, 600000) }) };
     if (params.test_connection === true) {
       const candidate = new QQOpenApi({ ...bot } as never, { request: options => Tools.Net.http(options) }).test();
@@ -784,6 +801,8 @@ class QQBotHub {
     if (params.group_context !== undefined) { reply.group_context = params.group_context; replyChanged = true; }
     if (params.group_reply_mode !== undefined) { reply.group_reply_mode = params.group_reply_mode; replyChanged = true; }
     if (params.listen_group_messages !== undefined) { reply.listen_group_messages = params.listen_group_messages; replyChanged = true; }
+    if (params.allow_quote !== undefined) { reply.allow_quote = params.allow_quote; replyChanged = true; }
+    if (params.quote_prompt !== undefined) { reply.quote_prompt = params.quote_prompt; replyChanged = true; }
     if (params.ai_timeout_ms !== undefined) { reply.ai_timeout_ms = params.ai_timeout_ms; replyChanged = true; }
     if (Object.keys(patch).length > 1) await runtime.configure(patch);
     if (replyChanged) await runtime.configureAuto({ ...reply, start_now: false });
