@@ -1,6 +1,6 @@
 import type { ComposeDslContext, ComposeNode, ComposePickedFile } from "../../../../types/compose-dsl";
 import { CHANNELS, type Channel, type Conversation, type History, type Media } from "./api.js";
-import { IPC, type ConsoleAttachment, type ConsoleDashboard, type ConsoleRequest, type Manage, type ManagementStatus } from "./service.js";
+import { IPC, type ConsoleAttachment, type ConsoleDashboard, type ConsoleRequest, type Manage, type ManagementStatus, type StickerGroup } from "./service.js";
 import { consoleLayout, platforms } from "./console-layout.js";
 import qr from "./vendor/qrcode.js";
 
@@ -37,6 +37,21 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   const [reply, setReply] = ctx.useState<string | null>("reply", null);
   const [draft, setDraft] = ctx.useState("draft", "");
   const [media, setMedia] = ctx.useState<Media | null>("media", null);
+  // Sticker picker: collapsed by default so the composer stays compact.
+  const [stickerOpen, setStickerOpen] = ctx.useState("stickerOpen", false);
+  const [stickerTab, setStickerTab] = ctx.useState("stickerTab", "user:all");
+  const [stickers, setStickers] = ctx.useState<StickerGroup[]>("stickers", []);
+  const [stickerDir, setStickerDir] = ctx.useState("stickerDir", "");
+  // Multi-select is only for managing the user library, never for sending.
+  const [stickerManage, setStickerManage] = ctx.useState("stickerManage", false);
+  const [picked, setPicked] = ctx.useState<string[]>("picked", []);
+  // Every console send is operator-authored unless the user turns the tag off.
+  const [asUser, setAsUser] = ctx.useState("asUser", true);
+  // Manual target form, for reaching an openid with no stored conversation.
+  const [manualOpen, setManualOpen] = ctx.useState("manualOpen", false);
+  const [manualScene, setManualScene] = ctx.useState<"c2c" | "group">("manualScene", "c2c");
+  const [manualTarget, setManualTarget] = ctx.useState("manualTarget", "");
+  const [manualText, setManualText] = ctx.useState("manualText", "");
   const [notice, setNotice] = ctx.useState("notice", "");
   const [error, setError] = ctx.useState("error", "");
   const [busy, setBusy] = ctx.useState("busy", false);
@@ -63,6 +78,44 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
     await refresh();
     if (command.command === "test") setNotice("连接校验通过");
   }
+  /** Reloads both sticker sources; failures leave the previous list visible. */
+  async function loadStickers(): Promise<void> {
+    const result = await call<{ dir: string; groups: StickerGroup[] }>({ action: "stickers" });
+    setStickers(result.groups);
+    setStickerDir(result.dir);
+    // Keep the selected tab valid when the user library appears or disappears.
+    if (!result.groups.some(group => group.id === stickerTab)) setStickerTab(result.groups[0]?.id ?? "user:all");
+  }
+
+  /** Sends the picked sticker as an image message, tagged as operator-authored. */
+  async function sendSticker(path: string): Promise<void> {
+    if (!selected) return;
+    const media: Media = { kind: "image", source: path, fileName: path.split(/[\/]/).pop() };
+    await call({ action: "send", channel: selected.channel, conversationKey: selected.key, media, as_user: asUser });
+    setNotice("表情包已发送");
+    try { await load(selected); } catch { /* keep the send result */ }
+  }
+
+  /** Copies picked images from anywhere on the device into the shared folder. */
+  async function importStickers(): Promise<void> {
+    const pickedFiles = await ctx.openFilePicker({ picker: "image", allowMultiple: true });
+    if (pickedFiles.cancelled || pickedFiles.files.length === 0) return;
+    const result = await call<{ saved: string[]; groups: StickerGroup[] }>({ action: "sticker_import", paths: pickedFiles.files.map(file => file.path) });
+    setStickers(result.groups);
+    setStickerTab("user:all");
+    setStickerManage(false); setPicked([]);
+    setNotice(`已导入 ${result.saved.length} 个表情包`);
+  }
+
+  /** Deletes the multi-selected stickers after an explicit confirmation step. */
+  async function deleteStickers(): Promise<void> {
+    if (picked.length === 0) return;
+    const result = await call<{ removed: number; groups: StickerGroup[] }>({ action: "sticker_delete", paths: picked });
+    setStickers(result.groups);
+    setStickerManage(false); setPicked([]);
+    setNotice(`已删除 ${result.removed} 个表情包`);
+  }
+
   async function show(next: View): Promise<void> {
     if (working.current || next === view) return;
     setView(next); setNotice(""); setError("");
@@ -71,6 +124,15 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
       await run(async () => setLogin((await call<ManagementStatus>({ action: "manage", channel: next, command: "login_status" })).login ?? null));
     }
   }
+  // Stickers are read once per view entry; the folder rarely changes mid-session.
+  ctx.useEffect("stickers", () => {
+    if (view !== "conversations") return () => {};
+    let active = true;
+    void (async () => { try { const result = await call<{ dir: string; groups: StickerGroup[] }>({ action: "stickers" });
+      if (active) { setStickers(result.groups); setStickerDir(result.dir); } } catch { /* picker stays empty */ } })();
+    return () => { active = false; };
+  }, [view]);
+
   ctx.useEffect("refresh", () => {
     let active = true;
     let timer: number | null = null;
@@ -154,33 +216,105 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
         ...(message.delivery === "rejected" && message.text && !message.media?.length && !message.text.startsWith("[") && !draft && !media ?
           [button(`draft-${message.messageId}`, "恢复为草稿", () => setDraft(message.text))] : [])])));
     }
-    if (canSend) {
+    {
       const quoted = reply ? history?.messages.find(message => message.replyKey === reply) : undefined;
       const composer: ComposeNode[] = [];
+      // An explicit quote wins; otherwise the reply target keeps its previous behaviour.
+      const reference = reply && quoted?.messageId ? { message_id: quoted.messageId } : undefined;
       if (reply) composer.push(flow("quote", [icon("Reply", 16), text(quoted?.text || "已选择引用消息", "bodySmall", { maxLines: 1, overflow: "ellipsis" }), button("clear-quote", "取消引用", () => setReply(null))]));
-      composer.push(field("draft", target ? "回复内容" : "消息内容", draft, setDraft, { singleLine: false }));
+      composer.push(field("draft", "消息内容", draft, setDraft, { singleLine: false }));
       if (media) composer.push(sub(`${mediaLabel[media.kind]}：${media.fileName ?? "已选择"}`));
       if (media?.kind === "video" && selected.channel === "feishu") composer.push(button("cover", media.cover ? "更换封面" : "添加封面（可选）", () => run(async () => {
         const picked = await ctx.openFilePicker({ picker: "image" }); if (picked.files[0]) setMedia({ ...media, cover: picked.files[0].path });
       })));
-      composer.push(flow("send-actions", [button("attachment", media ? "移除附件" : "添加附件", () => run(async () => {
-        if (media) { setMedia(null); return; }
-        const picked = await ctx.openFilePicker({ picker: "document" });
-        if (picked.files[0]) setMedia(filePayload(selected.channel, picked.files[0]));
-      }), "text", true, media ? "Close" : "AttachFile"), button("send", media ? "发送附件" : "发送", () => run(async () => {
-        const fields = media ? { media } : { text: draft.trim() };
-        try {
-          await call(target ? { action: "console_reply", channel: selected.channel, conversationKey: selected.key, key: target, ...fields }
-            : { action: "send", channel: selected.channel, conversationKey: selected.key, ...fields });
-        } catch (error) {
-          try { await load(selected); } catch { /* Preserve the original send error. */ }
-          throw error;
+
+      // Operator tag switch: on by default because the console speaks as the user.
+      composer.push(flow("operator-tag", [button("toggle-as-user", asUser ? "已标记为用户操作" : "未标记为用户操作", () => setAsUser(!asUser), asUser ? "tonal" : "text", true, asUser ? "Check" : "Close"),
+        sub("标记只给模型看，QQ 消息里不会出现")]));
+
+      composer.push(flow("send-actions", [
+        button("sticker", stickerOpen ? "收起表情" : "表情包", () => run(async () => {
+          if (stickerOpen) { setStickerOpen(false); return; }
+          await loadStickers(); setStickerOpen(true);
+        }), stickerOpen ? "tonal" : "text", true, "EmojiEmotions"),
+        button("attachment", media ? "移除附件" : "添加附件", () => run(async () => {
+          if (media) { setMedia(null); return; }
+          const picked = await ctx.openFilePicker({ picker: "document" });
+          if (picked.files[0]) setMedia(filePayload(selected.channel, picked.files[0]));
+        }), "text", true, media ? "Close" : "AttachFile"),
+        button("send", media ? "发送附件" : "发送", () => run(async () => {
+          const fields = media ? { media } : { text: draft.trim() };
+          const tagged = { ...fields, as_user: asUser, ...(reference === undefined ? {} : { message_reference: reference }) };
+          try {
+            // A reply target answers that message; without one the console sends proactively.
+            await call(target
+              ? { action: "console_reply", channel: selected.channel, conversationKey: selected.key, key: target, ...tagged }
+              : { action: "send", channel: selected.channel, conversationKey: selected.key, ...tagged });
+          } catch (error) {
+            try { await load(selected); } catch { /* Preserve the original send error. */ }
+            throw error;
+          }
+          setReply(null); if (media) setMedia(null); else setDraft("");
+          setNotice(target ? "平台已接受" : "已主动发送");
+          try { await load(selected); } catch { setNotice("已发送，消息记录刷新失败"); }
+        }), "primary", !!(media || draft.trim()), "Send")]));
+
+      // Sticker picker: two sources, the model library and the user's shared folder.
+      if (stickerOpen) {
+        const active = stickers.find(group => group.id === stickerTab) ?? stickers[0];
+        const panel: ComposeNode[] = [
+          ui.SegmentedControl({ key: "sticker-tabs", value: active?.id ?? "user:all", enabled: !busy,
+            options: stickers.map(group => ({ value: group.id, label: group.kind === "model" ? `模型·${group.label}` : group.label })),
+            onValueChange: (value: string) => { setStickerTab(value); setStickerManage(false); setPicked([]); } }),
+        ];
+        const isUserTab = active?.kind === "user";
+        if (isUserTab) {
+          panel.push(flow("sticker-manage", [
+            button("sticker-import", "导入", () => run(importStickers), "tonal", true, "AddPhotoAlternate"),
+            button("sticker-manage", stickerManage ? "退出多选" : "多选", () => { setStickerManage(!stickerManage); setPicked([]); }, "text", true, "Checklist"),
+            ...(stickerManage ? [button("sticker-delete", picked.length > 0 ? `删除 ${picked.length} 个` : "删除", () => run(deleteStickers), "text", picked.length > 0, "Delete")] : []),
+          ]));
+          if (stickerDir) panel.push(sub(`共享目录：${stickerDir}`));
         }
-        setReply(null); if (media) setMedia(null); else setDraft("");
-        setNotice("平台已接受");
-        try { await load(selected); } catch { setNotice("已发送，消息记录刷新失败"); }
-      }), "primary", !!(media || draft.trim()), "Send")]));
+        if (!active || active.items.length === 0) {
+          panel.push(empty("sticker-empty", "EmojiEmotions", isUserTab ? "我的表情包里还没有图" : "这个分类没有表情包",
+            isUserTab ? `把 gif / png / jpg 放进 ${stickerDir} ，或点上面的导入` : undefined));
+        } else {
+          // A wrapping row keeps a large library from pushing the composer away.
+          panel.push(ui.FlowRow({ key: "sticker-grid", fillMaxWidth: true, spacing: 6, runSpacing: 6 },
+            active.items.slice(0, 120).map(item => ui.Surface({ key: `sticker-${item}`, shape: { cornerRadius: 10 },
+              containerColor: stickerManage && picked.includes(item) ? colors.primaryContainer : colors.surfaceContainerHighest,
+              ...(busy ? {} : { onClick: () => run(async () => {
+                if (!stickerManage) { await sendSticker(item); return; }
+                setPicked(picked.includes(item) ? picked.filter(value => value !== item) : [...picked, item]);
+              }) }) }, [ui.Image({ path: item, contentDescription: item.split(/[\/]/).pop(), width: 52, height: 52, contentScale: "fit" })]))));
+        }
+        composer.push(ui.Column({ key: "sticker-panel", fillMaxWidth: true, spacing: 8 }, panel));
+      }
       nodes.push(card("composer", composer));
+
+      // Reaching an openid with no stored conversation: the only way to start one.
+      const manualPanel: ComposeNode[] = [
+        flow("manual-toggle", [button("manual-open", manualOpen ? "收起手动发送" : "发到其他目标", () => { setManualOpen(!manualOpen); setNotice(""); }, "text", true, "AlternateEmail")]),
+      ];
+      if (manualOpen) {
+        manualPanel.push(
+          ui.SegmentedControl({ key: "manual-scene", value: manualScene, enabled: !busy,
+            options: [{ value: "c2c", label: "私聊 openid" }, { value: "group", label: "群 openid" }],
+            onValueChange: (value: string) => setManualScene(value === "group" ? "group" : "c2c") }),
+          field("manual-target", manualScene === "group" ? "群 group_openid" : "用户 openid", manualTarget, setManualTarget),
+          field("manual-text", "消息内容", manualText, setManualText, { singleLine: false }),
+          flow("manual-send", [button("manual-send", "发送", () => run(async () => {
+            if (!manualTarget.trim() || !manualText.trim()) return;
+            const result = await call<{ sentBy?: { name: string } }>({ action: "send", channel: selected.channel,
+              scene: manualScene, target: manualTarget.trim(), text: manualText.trim(), as_user: asUser });
+            setManualText("");
+            setNotice(result.sentBy ? `已由 ${result.sentBy.name} 发送` : "已发送");
+          }), "primary", !!(manualTarget.trim() && manualText.trim()), "Send")]),
+          sub("openid 按机器人分别生成。手动填写的 openid 必须属于当前这个机器人，否则会得到 11255 或 304076。"),
+        );
+      }
+      nodes.push(card("manual-send", manualPanel));
     }
   } else if (view === "overview") {
     const wide = width >= 720;

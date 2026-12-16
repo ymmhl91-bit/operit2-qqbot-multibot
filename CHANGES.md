@@ -4,7 +4,28 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.13）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.14）
+
+### 1.5.14
+
+- 新增 `channel.v1` 的 `send` 动作：无需待回复消息即可主动发送
+  - 旧状态：只有 `reply`，必须先有一条入站消息的 key，所以面板只能「回复」不能「主动发」
+  - 现在两种寻址方式：`conversationKey`（已有会话）或 `scene` + `target`（直接填 openid）
+  - `conversationKey` 走该会话所属账号；`target` 按归属反查（`selectByTarget`），两者都不会用错 token
+  - 响应带 `sentBy: { bot_id, name, app_id }`，调用方能确认到底是哪个机器人发的
+- 新增 `as_user` 参数（`reply` / `send` / `send_c2c` / `send_group` 都支持）
+  - 含义：这条消息由**用户本人**通过面板以机器人身份发出
+  - **QQ 正文不含任何标记**（`messageBody` 只复制白名单字段，`as_user` 进不去）
+  - 标记只写入该会话绑定的 AI 聊天：`[用户操作] 用户通过面板以你的身份发送了这条消息：…`，`turn: record_only`，不触发回复
+  - 目的：让模型分得清「自己说的」和「用户借它的嘴说的」，否则会把自己的回声当成角色的发言
+  - 写记录失败不影响发送：QQ 已经送达，不能报成发送失败
+- `SendParams` 增加 `as_user`；`ReplyFields` 增加 `as_user` 与 `SendTarget`
+- tests/manual.test.js（新增，11 条断言）
+  - 会话键主动发送 / 显式目标发送 / 引用指定消息 / 媒体先传后发 / 空内容拒绝 / 未知会话拒绝
+  - **标签不外泄**：断言发出的 content 就是原文，序列化后不含「用户操作」与 `as_user`
+  - **标签进模型**：断言恰好写一条 `record_only` 记录、`chatId` 正确、文本含标记与原文
+  - 反向验证：把标签拼进 content 后该测试立刻失败
+- manifest.json: 版本 1.5.14
 
 ### 1.5.13
 
@@ -221,7 +242,28 @@
 
 QQ Gateway 协议、消息收发、Waifu 依赖、附件、引用、channel.v1 其余语义、installation_scope: device。
 
-## plugins/packages/external/connector_hub（1.1.0 -> 1.2.3）
+## plugins/packages/external/connector_hub（1.1.0 -> 1.2.4）
+
+### 1.2.4
+
+- 面板可主动发送：不再要求先有回复目标
+  - `dispatch` 的 `send` 不再对 QQ 报「此渠道需要回复一条已收到的消息」
+  - 新增两种寻址：会话内直接发，或填 scene + openid 发到任意目标
+  - 响应透传 `sentBy`，面板能显示实际是哪个机器人发的
+- 发送面板改成“正常操控 QQ”的形态
+  - 输入框不再依赖 `replyKey`；有引用目标才走 `console_reply`，否则走 `send`
+  - 引用改为显式传递 `message_reference`（用消息自己的 `messageId`），不再靠隐式跟随
+  - 新增「已标记为用户操作」开关（默认开），控制 `as_user`
+  - 新增「发到其他目标」面板：选私聊/群、填 openid、发送，并提示 openid 按机器人分别生成
+- 表情包面板（src/stickers.ts 新增）
+  - 两个来源：**模型表情包**（Waifu 的 13 类情绪库）与 **我的表情包**（共享目录）
+  - 共享目录 `/sdcard/Download/qqbot_stickers`，用户可用任意文件管理器直接增删
+  - 导入：`openFilePicker` 多选 → 复制进共享目录（重名不覆盖，自动加时间戳）
+  - 删除：多选后删除；多选模式只用于管理，不会误发
+  - 只列出 gif/png/jpg/webp/bmp，其他文件忽略
+  - 预览用 `Image` 组件读本地路径，GIF 可播放
+- IPC 新增 `stickers` / `sticker_import` / `sticker_delete`
+- manifest.json: 版本 1.2.4
 
 ### 1.2.3
 

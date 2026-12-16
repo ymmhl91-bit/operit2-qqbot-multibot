@@ -30,6 +30,19 @@ export interface ReplyFields {
   card?: Record<string, unknown>;
   /** QQ reference index from message.referenceIndex, never a local Chat ID. */
   message_reference?: MessageReference;
+  /**
+   * Marks this message as sent by the human operator through the console.
+   *
+   * The tag is recorded only for the bound AI chat, so the model can tell an
+   * operator-authored line from its own. It is never added to the QQ payload.
+   */
+  as_user?: boolean;
+}
+/** One explicit send target, used when a conversation key is not available. */
+export interface SendTarget {
+  scene: "c2c" | "group";
+  /** user_openid for c2c, group_openid for group. */
+  target: string;
 }
 /** A normalized, device-local copy of a real channel message. */
 export interface ChannelMessage {
@@ -107,7 +120,16 @@ export type ChannelRequest =
   | { action: "active_context"; chatId: string }
   | { action: "peek"; limit?: number; conversationId?: string; consumerId?: string; conversationKey?: string }
   | { action: "ack"; key: string; consumerId?: string }
-  | ({ action: "reply"; key: string } & ReplyFields);
+  | ({ action: "reply"; key: string } & ReplyFields)
+  /**
+   * Sends without a pending inbound message, so a console can start a conversation.
+   *
+   * Either address an existing conversation by key, or pass scene+target explicitly.
+   * A key wins when both are present: it carries the owning account and scene.
+   * bot_id overrides automatic routing when the caller already knows the account.
+   */
+  | ({ action: "send"; conversationKey: string; bot_id?: string } & Partial<SendTarget> & ReplyFields)
+  | ({ action: "send"; conversationKey?: undefined; bot_id?: string } & SendTarget & ReplyFields);
 
 export interface ChannelConfiguration {
   capture: boolean;
@@ -152,6 +174,8 @@ export interface ChannelResponses {
   ack: { acknowledged: boolean };
   /** The upstream platform response is opaque to a channel consumer. */
   reply: { response: unknown };
+  /** Same opaque receipt as a reply, plus which account actually spoke. */
+  send: { response: unknown; sentBy?: { bot_id: string; name: string; app_id: string } };
 }
 export type ChannelResponse<R extends ChannelRequest> = ChannelResponses[R["action"]];
 /** The request discriminant determines the response; consumers cannot invent its type. */

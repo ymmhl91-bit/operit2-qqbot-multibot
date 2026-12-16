@@ -3,7 +3,7 @@
 按主题组织，便于排查时快速定位。逐版本流水见 [CHANGES.md](CHANGES.md)。
 
 上游基线：`qqbot@1.4.2`、`connector_hub@1.1.0`（[AAswordman/Operit2](https://github.com/AAswordman/Operit2)）
-本仓库范围：`qqbot 1.4.2 → 1.5.13`、`connector_hub 1.1.0 → 1.2.3`
+本仓库范围：`qqbot 1.4.2 → 1.5.14`、`connector_hub 1.1.0 → 1.2.4`
 许可证：AGPL-3.0
 
 ---
@@ -288,6 +288,41 @@ const decided = config.allowQuote ? marked : "none";
 - `qqbot_add_bot` / `qqbot_update_bot` 的 JSON schema 补 `allow_quote` / `quote_prompt`
   —— schema 缺这两个参数时工具层直接丢弃，是「关闭引用存不住」的真正原因
 
+## 七之四、面板主动发送与用户标签（1.5.14）
+
+**需求**：不想手打调用工具，要像正常操控 QQ 那样在面板里发消息；并且让模型知道哪句是用户借机器人的嘴说的。
+
+**旧限制**：`channel.v1` 只有 `reply`，必须先有一条入站消息的 key。所以面板只能回复，不能主动开话题。
+
+**做法**：
+
+| 项 | 实现 |
+|---|---|
+| 主动发送 | 新增 `send`，支持 `conversationKey` 或 `scene`+`target` 两种寻址 |
+| 选号 | 会话键走会话所属账号；openid 按归属反查；两者都不会用错 token |
+| 回显 | 响应带 `sentBy`，调用方能确认是哪个机器人发的 |
+| 引用 | 面板显式传 `message_reference`（用消息自己的 `messageId`） |
+| 用户标签 | `as_user: true` → 只写 AI 聊天，QQ 正文一字不改 |
+
+**标签为什么必须只进模型**：
+
+面板是“用户借机器人的嘴说话”。如果标签漏到 QQ，对方会看到一行莫名其妙的标记；
+如果完全不标，模型会把自己的回声当成角色的发言，然后接着自己夸自己。
+两个通道必须分开：QQ 收原文，AI 聊天收带标记的记录。
+
+```ts
+// 发给 QQ：白名单复制，as_user 根本进不去
+const body = this.messageBody(params);
+
+// 只给模型看：record_only，不触发回复
+await Tools.Chat.sendMessage({ ..., turn: { kind: "record_only" } });
+```
+
+**面板形态**：输入框 + 引用条 + 表情/附件/发送 + “发到其他目标”。
+表情面板分两栏：模型表情包（Waifu 情绪库）与我的表情包（共享目录，可导入/删除/多选）。
+
+---
+
 ## 八、正确的多机器人调用顺序
 
 ```text
@@ -324,6 +359,7 @@ const decided = config.allowQuote ? marked : "none";
 | `persist.test.js` | 模拟「只有顶层赋值才调度写入」的宿主，验证三种嵌套编辑都落盘、重启后仍在 |
 | `sessions.test.js` | 会话枚举 / 按 bot 过滤 / 未知 bot_id 拒绝 / 304076 文案 / 11255 两分支 / 成功回显 sentBy |
 | `reference.test.js` | 标记解析与剥离 / 无标记默认不引用 / 跨分片标记 / 每气泡重置 / 连接器跟随 `ref_msg_idx` / 开关关闭时标记不生效 / 开关与提示词落盘（11 条断言） |
+| `manual.test.js` | 主动发送两种寻址 / 引用指定消息 / 媒体先传后发 / 空内容与未知会话拒绝 / **标签不外泄到 QQ** / **标签进 AI 聊天**（11 条） |
 | `realconfig.test.js` | 真实配置迁移校验（需自行传入路径，手动运行） |
 
 ---
@@ -343,6 +379,7 @@ const decided = config.allowQuote ? marked : "none";
 | v1.0.9 | `qqbot-1.5.9`（sentBy） |
 | v1.0.10 | `qqbot-1.5.10`（回复不再无条件引用） |
 | v1.0.12 | `qqbot-1.5.13`（逐气泡引用标记 / 引用开关与提示词） |
+| v1.0.13 | `qqbot-1.5.14` + `connector_hub-1.2.4`（面板主动发送 / 表情包 / 用户标签） |
 
 > 每个补丁版本单独建 Release，不往已发布的 Release 里追加资产。
 > v1.0.11 跳号：1.5.11 是废弃的「模型主动调工具」方案，未发行，发行号一并跳过以免混淆。

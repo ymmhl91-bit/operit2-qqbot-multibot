@@ -1,6 +1,6 @@
 import { ChannelStore, conversationKey } from "./channel-store.js";
 import { ChannelInbox, messageKey } from "./channel-inbox.js";
-import type { ChannelAccount, ChannelRequest, ChannelResponses, ChannelMessage, ChannelConversation, ConversationHistory } from "./channel-api.js";
+import type { ChannelAccount, ChannelRequest, ChannelResponses, ChannelMessage, ChannelConversation, ConversationHistory, ReplyFields } from "./channel-api.js";
 import { getSettings as waifuSettings, stream as waifuStream } from "./dependencies/waifu/api.js";
 import { chatText, ReplyTextStream } from "./messages.js";
 import { attachments, downloadConsoleAttachment } from "./attachments.js";
@@ -230,6 +230,34 @@ class QQBotRuntime {
     this.opening.set(key,task);void task.finally(()=>this.opening.delete(key)).catch(()=>{});return task;
   }
   private readonly opening = new Map<string, Promise<ChannelConversation>>();
+
+  /**
+   * Records an operator-authored message in the bound AI chat without generating a reply.
+   *
+   * The console lets the human speak as the bot. The model must be able to tell that
+   * line apart from its own output, otherwise it reads its own voice back as if the
+   * character had said it. The tag therefore goes into the AI chat only — the QQ
+   * payload is sent separately and never contains it.
+   */
+  private async recordOperatorMessage(scene: "c2c" | "group", conversationId: string, fields: ReplyFields): Promise<void> {
+    try {
+      const key = conversationKey("qq", this.bot.appId, scene, conversationId);
+      const session = await this.sessions.get(key).catch(() => null);
+      const chatId = session?.chatId ?? this.bot.bindings[`${scene}:${conversationId}`];
+      // No bound chat means nothing to inform; the send itself already succeeded.
+      if (!chatId) return;
+      const parts: string[] = [];
+      if (fields.text !== undefined && fields.text !== "") parts.push(fields.text);
+      if (fields.media !== undefined) parts.push(`[${fields.media.kind}] ${fields.media.fileName ?? fields.media.source.split(/[\\/]/).pop() ?? ""}`.trim());
+      if (parts.length === 0) return;
+      await Tools.Chat.sendMessage({ kind: "submit", chatId, runtime: "main",
+        input: { text: `[用户操作] 用户通过面板以你的身份发送了这条消息：\n${parts.join("\n")}`, attachments: [], replyToMessageTimestamp: null },
+        turn: { kind: "record_only" }, notifyReply: false });
+    } catch (error) {
+      // The QQ message is already delivered; failing to annotate must not report a send failure.
+      console.error("[qqbot.operator-tag]", error);
+    }
+  }
 
   /** Resolves the conversation bound to one of this account's Bot chats. */
   async chatContext(chatId:string,limit?:number,before?:number):Promise<ConversationHistory | null>{
@@ -584,8 +612,37 @@ class QQBotRuntime {
         const params = { content: request.text, markdown: request.markdown, keyboard: request.keyboard, card: request.card,
           // Same rule as the automatic path: follow the user's quote, never our own index.
           message_reference: request.message_reference ?? (message.referencedMessageIndex ? { message_id: message.referencedMessageIndex } : undefined), msg_id: message.messageId };
-        return { response: request.media === undefined ? await this.api.send(scene, message.conversationId, params)
-          : await this.api.sendMedia(scene, message.conversationId, request.media, params) };
+        const sent = request.media === undefined ? await this.api.send(scene, message.conversationId, params)
+          : await this.api.sendMedia(scene, message.conversationId, request.media, params);
+        // The operator tag lives only in the bound AI chat, never in the QQ payload.
+        if (request.as_user === true) await this.recordOperatorMessage(scene, message.conversationId, request);
+        return { response: sent };
+      }
+      case "send": {
+        // A console needs to start a conversation, so this path must work without a
+        // pending inbound message. An explicit key still wins: it carries the account
+        // and scene that the openid actually belongs to.
+        let scene: "c2c" | "group";
+        let target: string;
+        if (request.conversationKey !== undefined) {
+          const session = await this.sessions.get(request.conversationKey);
+          if (session.accountId !== this.bot.appId) throw new Error("会话不属于当前 QQ 账号");
+          scene = session.scene;
+          target = session.conversationId;
+        } else {
+          if (request.scene !== "c2c" && request.scene !== "group") throw new Error("发送场景必须是 c2c 或 group");
+          scene = request.scene;
+          target = nonblank(request.target, "target");
+        }
+        if (request.text === undefined && request.media === undefined && request.markdown === undefined
+          && request.keyboard === undefined && request.card === undefined) throw new Error("请填写要发送的内容");
+        const params = { content: request.text, markdown: request.markdown, keyboard: request.keyboard, card: request.card,
+          // The console picks a specific message to quote; an absent reference means none.
+          message_reference: request.message_reference };
+        const sent = request.media === undefined ? await this.api.send(scene, target, params)
+          : await this.api.sendMedia(scene, target, request.media, params);
+        if (request.as_user === true) await this.recordOperatorMessage(scene, target, request);
+        return { response: sent, sentBy: { bot_id: this.bot.id, name: this.bot.name, app_id: this.bot.appId } };
       }
       default: throw new Error("Unknown channel request");
     }
@@ -626,8 +683,14 @@ class QQBotRuntime {
       case "stop": await this.stopRuntime(); this.bot.listenerEnabled = false; await this.flush(); break;
       case "receive": if (request.params.auto_start === true) await this.start(false); return this.receive(request.params);
       case "clear": { const count = this.events.length; this.events.splice(0); return { success: true, clearedCount: count }; }
-      case "send_c2c": return { success: true, response: await this.api.send("c2c", request.params.openid, request.params) };
-      case "send_group": return { success: true, response: await this.api.send("group", request.params.group_openid, request.params) };
+      case "send_c2c": case "send_group": {
+        const scene = request.action === "send_c2c" ? "c2c" : "group";
+        const target = request.action === "send_c2c" ? request.params.openid : request.params.group_openid;
+        const response = await this.api.send(scene, target, request.params);
+        // Operator tagging is a local annotation only; the QQ body never carries it.
+        if (request.params.as_user === true) await this.recordOperatorMessage(scene, target, { text: request.params.content });
+        return { success: true, response };
+      }
       case "upload_media": return { success: true, response: await this.api.uploadMedia(request.scene, request.target, request.media) };
       case "send_media": return { success: true, response: await this.api.sendMedia(request.scene, request.target, request.media, request.params) };
       case "upload_image": return { success: true, response: await this.api.uploadImage(request.scene, request.target, request.source) };
@@ -873,6 +936,14 @@ class QQBotHub {
       const owner = await this.selectByChat(request.chatId);
       if (owner === null) throw Error("当前聊天不是 QQ Bot 的会话");
       return owner.channel(request) as Promise<ChannelResponses[ChannelRequest["action"]]>;
+    }
+    if (request.action === "send") {
+      // A conversation key was already routed above, so this is the explicit-target
+      // path: resolve the account that actually received the openid, otherwise the
+      // send would use another bot's token and QQ would answer 11255.
+      const owner = request.bot_id === undefined ? await this.selectByTarget(request.target) : this.select(request.bot_id);
+      try { return await owner.channel(request) as ChannelResponses[ChannelRequest["action"]]; }
+      catch (error) { throw this.explainSendError(error, owner, request.bot_id !== undefined, request.target); }
     }
     if (request.action === "manage" && request.command === "connect") {
       const bot = this.config.bots.find(item => item.appId === request.appId.trim());

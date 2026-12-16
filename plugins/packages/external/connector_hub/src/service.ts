@@ -1,6 +1,7 @@
 import { CHANNELS, PACKAGE, type Channel, type Connector, type ConnectorAccount, type ChannelStatus, type Dashboard, type History,
   type HistoryMessage, type Media, type Message, type Request, type Responses, type RouteRequest, type SendFields } from "./api.js";
 import type { Storage } from "../../../../types/storage.js";
+import { deleteStickers, ensureStickerDir, importStickers, listStickers, STICKER_DIR } from "./stickers.js";
 
 export const IPC = "connector-hub.console";
 const providers: Record<Channel, string> = { qq: "com.operit.qqbot_bundle", wechat: "com.operit.wechat_bot", feishu: "com.operit.feishu_bot" };
@@ -29,8 +30,13 @@ export type ConsoleDashboard = Omit<Dashboard, "connectors"> & {
   connectors: (Connector & { status?: ManagementStatus })[];
 };
 export type ConsoleAttachment = { fileName: string; mimeType: string; contentBase64: string };
+/** One emoji bucket: the model's own library or the operator's shared folder. */
+export type StickerGroup = { id: string; label: string; kind: "model" | "user"; items: string[] };
 export type ConsoleRequest = Request | Manage | ({ action: "console_reply"; channel: Channel; conversationKey: string; key: string } & SendFields)
-  | { action: "attachment"; channel: Channel; conversationKey: string; messageId: string; index: number };
+  | { action: "attachment"; channel: Channel; conversationKey: string; messageId: string; index: number }
+  | { action: "stickers" }
+  | { action: "sticker_import"; paths: string[] }
+  | { action: "sticker_delete"; paths: string[] };
 
 async function bot<T>(channel: Channel, payload: object): Promise<T> {
   if (!CHANNELS.includes(channel)) throw Error("未知的外部渠道");
@@ -143,16 +149,64 @@ export async function dispatch(payload: Request, caller: string): Promise<unknow
     case "reply":
     case "send": {
       validateSend(channel, payload);
-      if (payload.action === "send" && channel !== "feishu") throw Error("此渠道需要回复一条已收到的消息");
-      const { text, media, markdown, post, card } = payload;
-      await bot(channel, { action: payload.action, ...(payload.action === "reply" ? { key: payload.key } : { conversationKey: payload.conversationKey }), text, media, markdown, post, card });
-      return { response: null };
+      // QQ can now send without a pending inbound message; the other channels still
+      // need an existing conversation, so they keep the stricter rule.
+      if (payload.action === "send" && channel !== "feishu" && channel !== "qq") throw Error("此渠道需要回复一条已收到的消息");
+      if (payload.action === "send" && payload.conversationKey === undefined
+        && (channel !== "qq" || typeof payload.target !== "string" || !payload.target)) throw Error("请选择会话或填写发送目标");
+      const { text, media, markdown, post, card, message_reference, as_user } = payload;
+      const address = payload.action === "reply" ? { key: payload.key } : { conversationKey: payload.conversationKey };
+      const result = await bot<{ response: unknown; sentBy?: { bot_id: string; name: string; app_id: string } }>(channel, {
+        action: payload.action, ...address, text, media, markdown, post, card,
+        ...(message_reference === undefined ? {} : { message_reference }),
+        ...(as_user === undefined ? {} : { as_user }),
+        ...(payload.action === "send" && payload.conversationKey === undefined ? { scene: payload.scene, target: payload.target } : {}),
+      });
+      return { response: null, ...(result?.sentBy === undefined ? {} : { sentBy: result.sentBy }) };
     }
     default: return bot(channel, body);
   }
 }
 
+/**
+ * Reads the model's own emoji library from the reply plugin.
+ *
+ * The library is keyed by emotion and holds absolute image paths, so the console can
+ * preview the exact files a reply would send. A missing or disabled provider is not
+ * an error: the console simply shows no model stickers.
+ */
+async function modelStickers(): Promise<StickerGroup[]> {
+  try {
+    const settings = await ToolPkg.callDependency<{ profile: string }, { emojis?: Record<string, string[]> }>(
+      "com.operit.waifu", "settings.get", { profile: "default" });
+    const emojis = settings?.emojis ?? {};
+    return Object.entries(emojis).filter(([, items]) => Array.isArray(items) && items.length > 0)
+      .map(([id, items]) => ({ id: `model:${id}`, label: id, kind: "model" as const, items: items.slice(0, 200) }));
+  } catch { return []; }
+}
+
+/** Reads both sticker sources in one pass for the console picker. */
+async function stickerGroups(): Promise<{ dir: string; groups: StickerGroup[] }> {
+  const [model, user] = await Promise.all([modelStickers(), listStickers()]);
+  const groups: StickerGroup[] = [...model];
+  if (user.length > 0) groups.push({ id: "user:all", label: "我的表情包", kind: "user", items: user });
+  else groups.push({ id: "user:all", label: "我的表情包", kind: "user", items: [] });
+  return { dir: STICKER_DIR, groups };
+}
+
 export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> {
+  if (payload.action === "stickers") return stickerGroups();
+  if (payload.action === "sticker_import") {
+    if (!Array.isArray(payload.paths) || payload.paths.length === 0) throw Error("请选择要导入的图片");
+    const saved = await importStickers(payload.paths.slice(0, 50));
+    if (saved.length === 0) throw Error("没有可导入的图片（支持 gif / png / jpg / webp）");
+    return { saved, ...(await stickerGroups()) };
+  }
+  if (payload.action === "sticker_delete") {
+    if (!Array.isArray(payload.paths) || payload.paths.length === 0) throw Error("请选择要删除的表情包");
+    const removed = await deleteStickers(payload.paths.slice(0, 200));
+    return { removed, ...(await stickerGroups()) };
+  }
   if (payload.action === "attachment") {
     const { channel, ...request } = payload;
     const result = await bot<ConsoleAttachment>(channel, request).catch(() => { throw Error("无法读取附件，可能已过期、权限不足或超过 8 MiB"); });
@@ -167,10 +221,12 @@ export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> 
     return bot<ManagementStatus>(channel, command);
   }
   if (payload.action === "console_reply") {
-    const { conversationKey, key, channel, text, media } = payload;
+    const { conversationKey, key, channel, text, media, message_reference, as_user } = payload;
     const existing = await history(channel, { action: "history", channel, conversationKey, limit: 50 });
     if (!key || existing.latestReplyKey !== key && !existing.messages.some(item => item.replyKey === key)) throw Error("该消息不在近期会话记录内，请刷新后再试");
-    return dispatch({ action: "reply", channel, key, text, media }, PACKAGE);
+    return dispatch({ action: "reply", channel, key, text, media,
+      ...(message_reference === undefined ? {} : { message_reference }),
+      ...(as_user === undefined ? {} : { as_user }) }, PACKAGE);
   }
   return dispatch(payload, PACKAGE);
 }

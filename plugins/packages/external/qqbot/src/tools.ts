@@ -329,6 +329,15 @@
           }
         },
         {
+          "name": "as_user",
+          "type": "boolean",
+          "required": false,
+          "description": {
+            "zh": "标记这条消息由用户本人手动发送（面板代为发送）。标记只写入该会话的 AI 聊天记录，让模型知道这句是用户说的；QQ 消息正文里不会出现任何标记。省略即 false。",
+            "en": "Mark this message as sent by the human operator. The tag is recorded only in the bound AI chat and never appears in the QQ payload."
+          }
+        },
+        {
           "name": "bot_id",
           "type": "string",
           "required": false,
@@ -452,6 +461,15 @@
           "description": {
             "zh": "原生引用对象 JSON：message_id 使用事件 referenceIndex（msg_idx），不是内部 Chat ID",
             "en": "Native reference JSON; message_id uses the event referenceIndex (msg_idx)"
+          }
+        },
+        {
+          "name": "as_user",
+          "type": "boolean",
+          "required": false,
+          "description": {
+            "zh": "标记这条消息由用户本人手动发送（面板代为发送）。标记只写入该会话的 AI 聊天记录，让模型知道这句是用户说的；QQ 消息正文里不会出现任何标记。省略即 false。",
+            "en": "Mark this message as sent by the human operator. The tag is recorded only in the bound AI chat and never appears in the QQ payload."
           }
         },
         {
@@ -1102,7 +1120,8 @@ import { call } from "./rpc.js";
 import { object, type AutoReplyParams, type BotAddParams, type BotUpdateParams, type ConfigureParams, type ReceiveParams, type Response, type SendParams } from "./model.js";
 
 type JsonField = "payload" | "markdown" | "keyboard" | "card" | "media" | "message_reference";
-type ToolSendParams = Omit<SendParams, JsonField> & Partial<Record<JsonField, string>>;
+/** JSON-encoded fields are parsed here; as_user stays a plain boolean. */
+type ToolSendParams = Omit<SendParams, JsonField> & Partial<Record<JsonField, string>> & { as_user?: boolean };
 type ToolMediaParams = { scene: "c2c" | "group"; target: string; kind: import("./channel-api.js").MediaKind; source: string; file_name?: string };
 
 /** Describes the v2 setup and event-based reply workflow. */

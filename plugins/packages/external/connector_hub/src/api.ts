@@ -32,6 +32,15 @@ export interface Media {
 }
 export interface SendFields {
   text?: string; media?: Media; markdown?: { content: string }; post?: Record<string, unknown>; card?: Record<string, unknown>;
+  /** QQ reference index of the message to quote; omitted means no quote. */
+  message_reference?: { message_id: string };
+  /**
+   * Marks the message as written by the human operator in the console.
+   *
+   * The channel records the tag only in the bound AI chat so the model can tell an
+   * operator line from its own; the platform payload never contains it.
+   */
+  as_user?: boolean;
 }
 export type RouteRequest = { channel: Channel } & (
   | { action: "status" | "conversations" }
@@ -42,7 +51,10 @@ export type RouteRequest = { channel: Channel } & (
   | { action: "peek"; conversationKey: string; limit?: number }
   | { action: "ack"; key: string }
   | ({ action: "reply"; key: string } & SendFields)
+  /** Sends to an existing conversation without needing a pending inbound message. */
   | ({ action: "send"; conversationKey: string } & SendFields)
+  /** Sends to an explicit target; only channels that accept openids support this. */
+  | ({ action: "send"; conversationKey?: undefined; scene: "c2c" | "group"; target: string } & SendFields)
   | { action: "configure"; capture: boolean; conversationIds: string[] | null; channelOnlyWhenNoAuto: boolean }
 );
 /** One bot account under a channel; channels without account support report none. */
@@ -65,7 +77,7 @@ export interface Responses {
   dashboard: Dashboard;
   status: ChannelStatus; conversations: { conversations: Conversation[] }; open_chat: Conversation; history: History;
   active_context: ActiveContext | null; subscribe: { subscribed: number }; peek: { messages: Message[] };
-  ack: { acknowledged: boolean }; reply: { response: null }; send: { response: null };
+  ack: { acknowledged: boolean }; reply: { response: null }; send: { response: null; sentBy?: { bot_id: string; name: string; app_id: string } };
   configure: Pick<ChannelStatus, "capture" | "conversationIds" | "channelOnlyWhenNoAuto">;
 }
 export function request<R extends Request>(payload: R): Promise<Responses[R["action"]]> {

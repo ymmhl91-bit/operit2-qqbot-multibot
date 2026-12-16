@@ -92,6 +92,8 @@ export interface SendParams {
   card?: JsonObject;
   media?: { file_info: string };
   message_reference?: MessageReference;
+  /** Records the message as operator-authored in the bound AI chat only. */
+  as_user?: boolean;
 }
 export interface ConfigureParams { bot_id?: string; app_id?: string; app_secret?: string; use_sandbox?: boolean; listener_enabled?: boolean; test_connection?: boolean; restart_service?: boolean }
 export interface ReceiveParams { bot_id?: string; limit?: number; consume?: boolean; scene?: Scene; event_type?: string; include_raw?: boolean; auto_start?: boolean }
