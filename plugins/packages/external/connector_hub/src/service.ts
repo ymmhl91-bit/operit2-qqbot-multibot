@@ -2,6 +2,7 @@ import { CHANNELS, PACKAGE, type Channel, type Connector, type ConnectorAccount,
   type HistoryMessage, type Media, type Message, type Request, type Responses, type RouteRequest, type SendFields } from "./api.js";
 import type { Storage } from "../../../../types/storage.js";
 import { deleteStickers, importStickers, listStickers, STICKER_DIR, STICKER_DISPLAY_DIR } from "./stickers.js";
+import { defaultLabel, readAliases, writeAlias } from "./aliases.js";
 
 export const IPC = "connector-hub.console";
 const providers: Record<Channel, string> = { qq: "com.operit.qqbot_bundle", wechat: "com.operit.wechat_bot", feishu: "com.operit.feishu_bot" };
@@ -36,7 +37,8 @@ export type ConsoleRequest = Request | Manage | ({ action: "console_reply"; chan
   | { action: "attachment"; channel: Channel; conversationKey: string; messageId: string; index: number }
   | { action: "stickers" }
   | { action: "sticker_import"; paths: string[] }
-  | { action: "sticker_delete"; paths: string[] };
+  | { action: "sticker_delete"; paths: string[] }
+  | { action: "rename"; conversationKey: string; label: string };
 
 async function bot<T>(channel: Channel, payload: object): Promise<T> {
   if (!CHANNELS.includes(channel)) throw Error("未知的外部渠道");
@@ -66,7 +68,13 @@ async function dashboard(): Promise<Dashboard> {
       return { connector: { channel, available: false, issue: String(error instanceof Error ? error.message : error) }, conversations: [] };
     }
   }));
-  return { connectors: rows.map(row => row.connector), conversations: rows.flatMap(row => row.conversations).sort((a, b) => b.lastMessageAt - a.lastMessageAt) };
+  const conversations = rows.flatMap(row => row.conversations).sort((a, b) => b.lastMessageAt - a.lastMessageAt);
+  // The channel reports a raw openid as the title; show the operator's own name
+  // instead, falling back to a shortened id so the list stays readable.
+  const aliases = await readAliases();
+  return { connectors: rows.map(row => row.connector),
+    conversations: conversations.map(item => ({ ...item,
+      title: aliases[item.key] ?? defaultLabel(item.scene, item.conversationId) })) };
 }
 
 function sanitizedMessage(message: Message): Message {
@@ -207,6 +215,11 @@ export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> 
     if (!Array.isArray(payload.paths) || payload.paths.length === 0) throw Error("请选择要删除的表情包");
     const removed = await deleteStickers(payload.paths.slice(0, 200));
     return { removed, ...(await stickerGroups()) };
+  }
+  if (payload.action === "rename") {
+    if (typeof payload.conversationKey !== "string" || payload.conversationKey === "") throw Error("缺少会话键");
+    const aliases = await writeAlias(payload.conversationKey, typeof payload.label === "string" ? payload.label : "");
+    return { aliases };
   }
   if (payload.action === "attachment") {
     const { channel, ...request } = payload;

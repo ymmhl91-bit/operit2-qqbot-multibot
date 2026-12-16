@@ -52,6 +52,9 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   const [manualScene, setManualScene] = ctx.useState<"c2c" | "group">("manualScene", "c2c");
   const [manualTarget, setManualTarget] = ctx.useState("manualTarget", "");
   const [manualText, setManualText] = ctx.useState("manualText", "");
+  // Rename draft: keyed by conversation so only one row is edited at a time.
+  const [renameKey, setRenameKey] = ctx.useState("renameKey", "");
+  const [renameDraft, setRenameDraft] = ctx.useState("renameDraft", "");
   const [notice, setNotice] = ctx.useState("notice", "");
   const [error, setError] = ctx.useState("error", "");
   const [busy, setBusy] = ctx.useState("busy", false);
@@ -78,6 +81,15 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
     await refresh();
     if (command.command === "test") setNotice("连接校验通过");
   }
+  /** Saves a display name; the conversation key and platform title are untouched. */
+  async function saveRename(key: string, label: string): Promise<void> {
+    await call({ action: "rename", conversationKey: key, label });
+    setRenameKey(""); setRenameDraft("");
+    await refresh();
+    if (selected?.key === key) await load({ ...selected, title: label.trim() || selected.title });
+    setNotice(label.trim() === "" ? "已恢复默认名称" : "已重命名");
+  }
+
   /** Reloads both sticker sources; failures leave the previous list visible. */
   async function loadStickers(): Promise<void> {
     const result = await call<{ dir: string; groups: StickerGroup[] }>({ action: "stickers" });
@@ -175,12 +187,32 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
     await load(item); select(item); setReply(null); setDraft(""); setMedia(null); setView("conversations");
   });
   const openList = (channel: Channel | null) => { closeConversation(); setQuery(""); setFilter(channel); setAccountFilter(""); return show("conversations"); };
-  const sessionRow = (item: Conversation) => ui.Surface({ key: `open-${item.key}`, fillMaxWidth: true, shape,
-    containerColor: colors.surfaceContainerLow, ...(busy ? {} : { onClick: () => openConversation(item) }) },
-  ui.Column({ padding: { horizontal: 12, vertical: 10 }, fillMaxWidth: true }, row(`session-${item.key}`, [tile(item.channel, 32),
-    ui.Column({ weight: 1, spacing: 4 }, [text(item.title, "titleSmall", { maxLines: 1, overflow: "ellipsis" }),
-      sub([platforms[item.channel].short, accountName(item.channel, item.accountId), item.scene === "group" ? "群聊" : "私聊", formatTime(item.lastMessageAt)].filter(Boolean).join(" · "))]),
-    icon("ChevronRight", 18, colors.onSurfaceVariant)])));
+  const sessionRow = (item: Conversation) => {
+    // Renaming edits the label only; the conversation key and platform title never move.
+    if (renameKey === item.key) {
+      return card(`rename-${item.key}`, [
+        field("rename-input", "会话名称", renameDraft, setRenameDraft),
+        sub(`会话 ID：${item.conversationId}`),
+        flow(`rename-actions-${item.key}`, [
+          button(`rename-save-${item.key}`, "保存", () => run(() => saveRename(item.key, renameDraft)), "primary", true, "Check"),
+          button(`rename-clear-${item.key}`, "恢复默认", () => run(() => saveRename(item.key, "")), "text"),
+          button(`rename-cancel-${item.key}`, "取消", () => { setRenameKey(""); setRenameDraft(""); }),
+        ]),
+      ]);
+    }
+    return ui.Surface({ key: `open-${item.key}`, fillMaxWidth: true, shape,
+      containerColor: colors.surfaceContainerLow, ...(busy ? {} : { onClick: () => openConversation(item) }) },
+    ui.Column({ padding: { horizontal: 12, vertical: 10 }, fillMaxWidth: true }, [
+      row(`session-${item.key}`, [tile(item.channel, 32),
+        ui.Column({ weight: 1, spacing: 4 }, [text(item.title, "titleSmall", { maxLines: 1, overflow: "ellipsis" }),
+          sub([platforms[item.channel].short, accountName(item.channel, item.accountId), item.scene === "group" ? "群聊" : "私聊", formatTime(item.lastMessageAt)].filter(Boolean).join(" · "))]),
+        ...(busy ? [] : [ui.IconButton({ key: `rename-${item.key}`, icon: "Edit", tooltip: "重命名",
+          onClick: () => { setRenameKey(item.key); setRenameDraft(item.title); } })]),
+        icon("ChevronRight", 18, colors.onSurfaceVariant)]),
+      // The full id stays visible so a renamed row is still identifiable.
+      sub(item.conversationId),
+    ]));
+  };
 
   if (view === "conversations" && selected) {
     const target = reply ?? history?.latestReplyKey ?? [...(history?.messages ?? [])].reverse().find(item => item.replyKey)?.replyKey;
@@ -304,6 +336,17 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
           ui.SegmentedControl({ key: "manual-scene", value: manualScene, enabled: !busy,
             options: [{ value: "c2c", label: "私聊 openid" }, { value: "group", label: "群 openid" }],
             onValueChange: (value: string) => setManualScene(value === "group" ? "group" : "c2c") }),
+          // Known conversations are one tap away; the raw field stays for new targets.
+          ...(conversations.length > 0 ? [sub("从已知会话选择")] : []),
+          ...(conversations.length > 0 ? [ui.FlowRow({ key: "manual-picks", fillMaxWidth: true, spacing: 6, runSpacing: 6 },
+            conversations.slice(0, 30).map(item => ui.Surface({ key: `pick-${item.key}`, shape: { cornerRadius: 10 },
+              containerColor: manualTarget === item.conversationId ? colors.primaryContainer : colors.surfaceContainerHighest,
+              ...(busy ? {} : { onClick: () => { setManualScene(item.scene); setManualTarget(item.conversationId); setNotice(""); } }) },
+              ui.Column({ padding: { horizontal: 10, vertical: 8 }, spacing: 2 }, [
+                text(item.title, "labelLarge", { maxLines: 1, overflow: "ellipsis" }),
+                sub([item.scene === "group" ? "群聊" : "私聊", accountName(item.channel, item.accountId)].filter(Boolean).join(" · ")),
+                sub(item.conversationId),
+              ]))))] : []),
           field("manual-target", manualScene === "group" ? "群 group_openid" : "用户 openid", manualTarget, setManualTarget),
           field("manual-text", "消息内容", manualText, setManualText, { singleLine: false }),
           flow("manual-send", [button("manual-send", "发送", () => run(async () => {
