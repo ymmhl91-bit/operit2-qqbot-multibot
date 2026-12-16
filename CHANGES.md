@@ -4,7 +4,20 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.14）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.15）
+
+### 1.5.15
+
+- 群聊 @ 成员：带 `<@openid>` 时自动切 markdown 消息
+  - **实测结论**（live API，已在真群验证）：
+    - `msg_type=2`（markdown）→ QQ 渲染成真 @
+    - `msg_type=0`（纯文本）→ **原样打印尖括号**
+  - 因此 `messageBody` 检测到 `<@openid>` 就把 content 转进 `markdown.content` 并置 `msg_type=2`
+  - 调用方只需写标记，不会因为消息类型而静默降级成一堆尖括号
+  - 显式 `msg_type`、媒体（7）、卡片（8）不受影响
+  - 试过但**无效**的写法：`<@!openid>`（Discord 语法）、`<qqbot-at-user id="…"/>`（插件文本过滤器先拦）、`@openid`（不解析）
+- tests/mention.test.js: 4 条断言（强制 markdown / 纯文本不变 / 显式优先 / 媒体不转）
+- manifest.json: 版本 1.5.15
 
 ### 1.5.14
 
@@ -242,7 +255,19 @@
 
 QQ Gateway 协议、消息收发、Waifu 依赖、附件、引用、channel.v1 其余语义、installation_scope: device。
 
-## plugins/packages/external/connector_hub（1.1.0 -> 1.2.6）
+## plugins/packages/external/connector_hub（1.1.0 -> 1.2.7）
+
+### 1.2.7
+
+- 群聊 @ 成员选择器
+  - 会话页新增「@ 群成员」按钮，仅群聊可见
+  - 点选成员即插入 `<@openid> `，发送时由 qqbot 自动转 markdown
+  - src/members.ts：从历史消息聚合成员名单
+    - QQ 无「获取群成员列表」接口，只能从已发言的人里聚合
+    - 清理 QQ 的零宽占位符（`⁠` / `​`），否则名字渲染为空白不可选
+    - 按最近发言排序，排除机器人自己的出站消息
+  - IPC 新增 `members`
+- manifest.json: 版本 1.2.7
 
 ### 1.2.6
 
