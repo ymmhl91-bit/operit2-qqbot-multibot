@@ -26,6 +26,17 @@ export function cleanName(value: string): string {
   return value.replace(/[\u2060\u200b\u200c\u200d\ufeff]/g, "").trim();
 }
 
+/**
+ * Names a member whose nickname is empty after cleaning.
+ *
+ * Some QQ accounts set their nickname to zero-width characters only. Dropping
+ * such a member would make them impossible to mention even though they clearly
+ * spoke, so the row falls back to a shortened id instead.
+ */
+function fallbackName(id: string): string {
+  return `成员 ${id.length <= 8 ? id : `…${id.slice(-8)}`}`;
+}
+
 /** Builds a de-duplicated roster from one conversation's history. */
 export function rosterOf(history: History, channel: Channel): GroupMember[] {
   const byId = new Map<string, GroupMember>();
@@ -33,8 +44,9 @@ export function rosterOf(history: History, channel: Channel): GroupMember[] {
     // Outgoing messages are the bot itself and cannot be mentioned.
     if (message.direction === "outgoing") continue;
     const id = message.authorId ?? "";
-    const name = cleanName(message.authorName ?? "");
-    if (id === "" || name === "") continue;
+    if (id === "") continue;
+    // An all-zero-width nickname is real but unprintable; keep the member anyway.
+    const name = cleanName(message.authorName ?? "") || fallbackName(id);
     const seen = byId.get(id);
     if (seen === undefined) {
       byId.set(id, { id, name, lastAt: message.receivedAt, messages: 1 });

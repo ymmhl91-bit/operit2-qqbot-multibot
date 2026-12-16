@@ -203,8 +203,13 @@ export class QQOpenApi {
     const path = scene === "c2c" ? `/v2/users/${encodeURIComponent(target)}/messages` : `/v2/groups/${encodeURIComponent(target)}/messages`;
     const account = this.config.appId, token = await this.accessToken();
     if (account !== this.config.appId) throw Error("QQ account changed before sending");
+    // The console shows this text in the transcript, so a markdown send must record
+    // what the user actually wrote, not a placeholder. A mention forces markdown,
+    // which used to leave every mention looking like "[Markdown]" in history.
+    const markdownText = body.markdown === undefined ? "" : object(body.markdown, "markdown").content;
     const summary = { text: typeof body.content === "string" && body.content ? body.content :
-      body.markdown ? "[Markdown]" : body.card ? "[卡片]" : body.media && !media ? "[媒体]" : "",
+      typeof markdownText === "string" && markdownText ? markdownText :
+      body.card ? "[卡片]" : body.media && !media ? "[媒体]" : "",
       ...(media ? { media: [{ kind: media.kind, name: media.fileName }] } : {}) };
     if (canSend && !canSend()) throw Error("QQ reply interrupted before sending");
     let response: JsonObject;
