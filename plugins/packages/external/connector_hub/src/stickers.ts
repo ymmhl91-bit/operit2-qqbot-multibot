@@ -6,8 +6,17 @@
  * explicit requests.
  */
 
-/** Shared folder the user can reach with a normal file manager. */
-export const STICKER_DIR = "/sdcard/Download/qqbot_stickers";
+/**
+ * Shared folder the user can reach with a normal file manager.
+ *
+ * The plugin file API resolves a bare /sdcard path inside the package's own data
+ * directory, so shared storage must use the explicit virtual mount. Copying a file
+ * to "/sdcard/..." would therefore land somewhere the user can never open.
+ */
+export const STICKER_DIR = "/virtual/android/sdcard/Download/qqbot_stickers";
+
+/** Human-readable location shown in the console. */
+export const STICKER_DISPLAY_DIR = "/sdcard/Download/qqbot_stickers";
 
 /** Extensions a QQ image message can carry. */
 const IMAGE = /^[^/]+\.(gif|png|jpe?g|webp|bmp)$/i;

@@ -246,8 +246,10 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
           const fields = media ? { media } : { text: draft.trim() };
           const tagged = { ...fields, as_user: asUser, ...(reference === undefined ? {} : { message_reference: reference }) };
           try {
-            // A reply target answers that message; without one the console sends proactively.
-            await call(target
+            // Only an explicit quote goes through the passive-reply path: that path
+            // carries a msg_id, and QQ silently drops a message whose msg_id is past its
+            // window while still answering 200. A plain message must be proactive.
+            await call(reply !== null && target !== undefined
               ? { action: "console_reply", channel: selected.channel, conversationKey: selected.key, key: target, ...tagged }
               : { action: "send", channel: selected.channel, conversationKey: selected.key, ...tagged });
           } catch (error) {
@@ -255,7 +257,7 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
             throw error;
           }
           setReply(null); if (media) setMedia(null); else setDraft("");
-          setNotice(target ? "平台已接受" : "已主动发送");
+          setNotice(reply !== null && target !== undefined ? "平台已接受" : "已主动发送");
           try { await load(selected); } catch { setNotice("已发送，消息记录刷新失败"); }
         }), "primary", !!(media || draft.trim()), "Send")]));
 

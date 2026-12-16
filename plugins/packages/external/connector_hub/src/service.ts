@@ -1,7 +1,7 @@
 import { CHANNELS, PACKAGE, type Channel, type Connector, type ConnectorAccount, type ChannelStatus, type Dashboard, type History,
   type HistoryMessage, type Media, type Message, type Request, type Responses, type RouteRequest, type SendFields } from "./api.js";
 import type { Storage } from "../../../../types/storage.js";
-import { deleteStickers, ensureStickerDir, importStickers, listStickers, STICKER_DIR } from "./stickers.js";
+import { deleteStickers, importStickers, listStickers, STICKER_DIR, STICKER_DISPLAY_DIR } from "./stickers.js";
 
 export const IPC = "connector-hub.console";
 const providers: Record<Channel, string> = { qq: "com.operit.qqbot_bundle", wechat: "com.operit.wechat_bot", feishu: "com.operit.feishu_bot" };
@@ -191,7 +191,8 @@ async function stickerGroups(): Promise<{ dir: string; groups: StickerGroup[] }>
   const groups: StickerGroup[] = [...model];
   if (user.length > 0) groups.push({ id: "user:all", label: "我的表情包", kind: "user", items: user });
   else groups.push({ id: "user:all", label: "我的表情包", kind: "user", items: [] });
-  return { dir: STICKER_DIR, groups };
+  // The console shows the user-facing path, not the internal virtual mount.
+  return { dir: STICKER_DISPLAY_DIR, groups };
 }
 
 export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> {
