@@ -318,19 +318,22 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
         button("send", media ? "发送附件" : "发送", () => run(async () => {
           const fields = media ? { media } : { text: draft.trim() };
           const tagged = { ...fields, as_user: asUser, ...(reference === undefined ? {} : { message_reference: reference }) };
+          // QQ is the only channel that can start a conversation proactively; wechat and
+          // feishu still require a reply target, so they keep the passive path.
+          const proactive = selected.channel === "qq" && reply === null;
           try {
-            // Only an explicit quote goes through the passive-reply path: that path
-            // carries a msg_id, and QQ silently drops a message whose msg_id is past its
-            // window while still answering 200. A plain message must be proactive.
-            await call(reply !== null && target !== undefined
-              ? { action: "console_reply", channel: selected.channel, conversationKey: selected.key, key: target, ...tagged }
-              : { action: "send", channel: selected.channel, conversationKey: selected.key, ...tagged });
+            // Only an explicit quote uses the passive-reply path: that path carries a
+            // msg_id, and QQ silently drops a message whose msg_id is past its window
+            // while still answering 200. A plain QQ message must be proactive.
+            await call(proactive || target === undefined
+              ? { action: "send", channel: selected.channel, conversationKey: selected.key, ...tagged }
+              : { action: "console_reply", channel: selected.channel, conversationKey: selected.key, key: target, ...tagged });
           } catch (error) {
             try { await load(selected); } catch { /* Preserve the original send error. */ }
             throw error;
           }
           setReply(null); if (media) setMedia(null); else setDraft("");
-          setNotice(reply !== null && target !== undefined ? "平台已接受" : "已主动发送");
+          setNotice(proactive || target === undefined ? "已主动发送" : "平台已接受");
           try { await load(selected); } catch { setNotice("已发送，消息记录刷新失败"); }
         }), "primary", !!(media || draft.trim()), "Send")]));
 
@@ -368,39 +371,41 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
       }
       nodes.push(card("composer", composer));
 
-      // Reaching an openid with no stored conversation: the only way to start one.
-      const manualPanel: ComposeNode[] = [
-        flow("manual-toggle", [button("manual-open", manualOpen ? "收起手动发送" : "发到其他目标", () => { setManualOpen(!manualOpen); setNotice(""); }, "text", true, "AlternateEmail")]),
-      ];
-      if (manualOpen) {
-        manualPanel.push(
-          ui.SegmentedControl({ key: "manual-scene", value: manualScene, enabled: !busy,
-            options: [{ value: "c2c", label: "私聊 openid" }, { value: "group", label: "群 openid" }],
-            onValueChange: (value: string) => setManualScene(value === "group" ? "group" : "c2c") }),
-          // Known conversations are one tap away; the raw field stays for new targets.
-          ...(conversations.length > 0 ? [sub("从已知会话选择")] : []),
-          ...(conversations.length > 0 ? [ui.FlowRow({ key: "manual-picks", fillMaxWidth: true, spacing: 6, runSpacing: 6 },
-            conversations.slice(0, 30).map(item => ui.Surface({ key: `pick-${item.key}`, shape: { cornerRadius: 10 },
-              containerColor: manualTarget === item.conversationId ? colors.primaryContainer : colors.surfaceContainerHighest,
-              ...(busy ? {} : { onClick: () => { setManualScene(item.scene); setManualTarget(item.conversationId); setNotice(""); } }) },
-              ui.Column({ padding: { horizontal: 10, vertical: 8 }, spacing: 2 }, [
-                text(item.title, "labelLarge", { maxLines: 1, overflow: "ellipsis" }),
-                sub([item.scene === "group" ? "群聊" : "私聊", accountName(item.channel, item.accountId)].filter(Boolean).join(" · ")),
-                sub(item.conversationId),
-              ]))))] : []),
-          field("manual-target", manualScene === "group" ? "群 group_openid" : "用户 openid", manualTarget, setManualTarget),
-          field("manual-text", "消息内容", manualText, setManualText, { singleLine: false }),
-          flow("manual-send", [button("manual-send", "发送", () => run(async () => {
-            if (!manualTarget.trim() || !manualText.trim()) return;
-            const result = await call<{ sentBy?: { name: string } }>({ action: "send", channel: selected.channel,
-              scene: manualScene, target: manualTarget.trim(), text: manualText.trim(), as_user: asUser });
-            setManualText("");
-            setNotice(result.sentBy ? `已由 ${result.sentBy.name} 发送` : "已发送");
-          }), "primary", !!(manualTarget.trim() && manualText.trim()), "Send")]),
-          sub("openid 按机器人分别生成。手动填写的 openid 必须属于当前这个机器人，否则会得到 11255 或 304076。"),
-        );
+      // Only QQ accepts an openid target; the other providers would always fail here.
+      if (selected.channel === "qq") {
+        const manualPanel: ComposeNode[] = [
+          flow("manual-toggle", [button("manual-open", manualOpen ? "收起手动发送" : "发到其他目标", () => { setManualOpen(!manualOpen); setNotice(""); }, "text", true, "AlternateEmail")]),
+        ];
+        if (manualOpen) {
+          manualPanel.push(
+            ui.SegmentedControl({ key: "manual-scene", value: manualScene, enabled: !busy,
+              options: [{ value: "c2c", label: "私聊 openid" }, { value: "group", label: "群 openid" }],
+              onValueChange: (value: string) => setManualScene(value === "group" ? "group" : "c2c") }),
+            // Known conversations are one tap away; the raw field stays for new targets.
+            ...(conversations.length > 0 ? [sub("从已知会话选择")] : []),
+            ...(conversations.length > 0 ? [ui.FlowRow({ key: "manual-picks", fillMaxWidth: true, spacing: 6, runSpacing: 6 },
+              conversations.slice(0, 30).map(item => ui.Surface({ key: `pick-${item.key}`, shape: { cornerRadius: 10 },
+                containerColor: manualTarget === item.conversationId ? colors.primaryContainer : colors.surfaceContainerHighest,
+                ...(busy ? {} : { onClick: () => { setManualScene(item.scene); setManualTarget(item.conversationId); setNotice(""); } }) },
+                ui.Column({ padding: { horizontal: 10, vertical: 8 }, spacing: 2 }, [
+                  text(item.title, "labelLarge", { maxLines: 1, overflow: "ellipsis" }),
+                  sub([item.scene === "group" ? "群聊" : "私聊", accountName(item.channel, item.accountId)].filter(Boolean).join(" · ")),
+                  sub(item.conversationId),
+                ]))))] : []),
+            field("manual-target", manualScene === "group" ? "群 group_openid" : "用户 openid", manualTarget, setManualTarget),
+            field("manual-text", "消息内容", manualText, setManualText, { singleLine: false }),
+            flow("manual-send", [button("manual-send", "发送", () => run(async () => {
+              if (!manualTarget.trim() || !manualText.trim()) return;
+              const result = await call<{ sentBy?: { name: string } }>({ action: "send", channel: selected.channel,
+                scene: manualScene, target: manualTarget.trim(), text: manualText.trim(), as_user: asUser });
+              setManualText("");
+              setNotice(result.sentBy ? `已由 ${result.sentBy.name} 发送` : "已发送");
+            }), "primary", !!(manualTarget.trim() && manualText.trim()), "Send")]),
+            sub("openid 按机器人分别生成。手动填写的 openid 必须属于当前这个机器人，否则会得到 11255 或 304076。"),
+          );
+        }
+        nodes.push(card("manual-send", manualPanel));
       }
-      nodes.push(card("manual-send", manualPanel));
     }
   } else if (view === "overview") {
     const wide = width >= 720;

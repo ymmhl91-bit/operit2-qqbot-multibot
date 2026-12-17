@@ -65,10 +65,11 @@ const { listStickers, importStickers, deleteStickers, isStickerFile, STICKER_DIR
   // A plain console message must not reuse a passive reply target. QQ answers 200 for
   // a msg_id past its window and then drops the message, so the panel would report
   // success while the recipient never sees anything.
+  // The proactive path is QQ-only now, so the guard checks for that scoping.
   const source = require("fs").readFileSync(path.join(__dirname, "..", "dist", "console.ui.js"), "utf8");
-  assert.ok(/reply !== null && target !== undefined/.test(source),
-    "a plain send must be proactive; only an explicit quote may reuse a reply key");
-  say("ok: a plain console send does not depend on a reply target");
+  assert.ok(/selected\.channel === "qq" && reply === null/.test(source),
+    "a plain QQ send must be proactive; only an explicit quote may reuse a reply key");
+  say("ok: a plain QQ send does not depend on a reply target");
 
   say("\nall sticker checks passed");
   process.exit(0);

@@ -75,8 +75,10 @@ async function dashboard(): Promise<Dashboard> {
   // instead, falling back to a shortened id so the list stays readable.
   const aliases = await readAliases();
   return { connectors: rows.map(row => row.connector),
+    // The default QQ label is QQ-specific. Applying it to every channel would wipe
+    // the titles the wechat and feishu providers already supply.
     conversations: conversations.map(item => ({ ...item,
-      title: aliases[item.key] ?? defaultLabel(item.scene, item.conversationId) })) };
+      title: aliases[item.key] ?? (item.channel === "qq" ? defaultLabel(item.scene, item.conversationId) : item.title) })) };
 }
 
 function sanitizedMessage(message: Message): Message {
