@@ -116,9 +116,11 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
     if (!result.groups.some(group => group.id === stickerTab)) setStickerTab(result.groups[0]?.id ?? "user:all");
   }
 
-  /** Sends the picked sticker as an image message, tagged as operator-authored. */
+  /** Sends the picked sticker as a proactive QQ image, tagged as operator-authored. */
   async function sendSticker(path: string): Promise<void> {
     if (!selected) return;
+    // Only QQ can start a conversation with an image; the other providers reject it.
+    if (selected.channel !== "qq") return;
     const media: Media = { kind: "image", source: path, fileName: path.split(/[\/]/).pop() };
     await call({ action: "send", channel: selected.channel, conversationKey: selected.key, media, as_user: asUser });
     setNotice("表情包已发送");
@@ -223,7 +225,8 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
       row(`session-${item.key}`, [tile(item.channel, 32),
         ui.Column({ weight: 1, spacing: 4 }, [text(item.title, "titleSmall", { maxLines: 1, overflow: "ellipsis" }),
           sub([platforms[item.channel].short, accountName(item.channel, item.accountId), item.scene === "group" ? "群聊" : "私聊", formatTime(item.lastMessageAt)].filter(Boolean).join(" · "))]),
-        ...(busy ? [] : [ui.IconButton({ key: `rename-${item.key}`, icon: "Edit", tooltip: "重命名",
+        // Renaming is a QQ feature; other channels keep their provider-supplied title.
+        ...(busy || item.channel !== "qq" ? [] : [ui.IconButton({ key: `rename-${item.key}`, icon: "Edit", tooltip: "重命名",
           onClick: () => { setRenameKey(item.key); setRenameDraft(item.title); } })]),
         icon("ChevronRight", 18, colors.onSurfaceVariant)]),
       // The full id stays visible so a renamed row is still identifiable.
@@ -234,6 +237,9 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   if (view === "conversations" && selected) {
     const target = reply ?? history?.latestReplyKey ?? [...(history?.messages ?? [])].reverse().find(item => item.replyKey)?.replyKey;
     const canSend = !!target || selected.channel === "feishu";
+    // Every capability added in 1.2.4+ is QQ-only. The other providers keep the
+    // exact interaction they had before, which is what the market review requires.
+    const isQQ = selected.channel === "qq";
     nodes.push(row("conversation-title", [ui.IconButton({ key: "back", icon: "ArrowBack", tooltip: "返回会话列表", enabled: !busy, onClick: closeConversation }),
       ui.Column({ weight: 1, spacing: 3 }, [text(selected.title, "titleLarge", { maxLines: 2, overflow: "ellipsis" }), sub(platforms[selected.channel].name)])]));
     if (history?.truncated && history.messages.length < 100 && history.messages[0]) nodes.push(flow("older-actions", [button("older", "加载更早消息", () => run(() => load(selected, history.messages[0].receivedAt)), "text", true, "History")]));
@@ -265,7 +271,10 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
         ...(message.delivery === "rejected" && message.text && !message.media?.length && !message.text.startsWith("[") && !draft && !media ?
           [button(`draft-${message.messageId}`, "恢复为草稿", () => setDraft(message.text))] : [])])));
     }
-    {
+    // Wechat and feishu can only reply to a received message. Without a reply target
+    // the composer must not appear at all: rendering it would let the user click send
+    // and then be rejected by the provider. QQ may always start a conversation.
+    if (isQQ || canSend) {
       const quoted = reply ? history?.messages.find(message => message.replyKey === reply) : undefined;
       const composer: ComposeNode[] = [];
       // An explicit quote wins; otherwise the reply target keeps its previous behaviour.
@@ -277,12 +286,12 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
         const picked = await ctx.openFilePicker({ picker: "image" }); if (picked.files[0]) setMedia({ ...media, cover: picked.files[0].path });
       })));
 
-      // Operator tag switch: on by default because the console speaks as the user.
-      composer.push(flow("operator-tag", [button("toggle-as-user", asUser ? "已标记为用户操作" : "未标记为用户操作", () => setAsUser(!asUser), asUser ? "tonal" : "text", true, asUser ? "Check" : "Close"),
+      // The operator tag is a QQ feature; other providers never send it.
+      if (isQQ) composer.push(flow("operator-tag", [button("toggle-as-user", asUser ? "已标记为用户操作" : "未标记为用户操作", () => setAsUser(!asUser), asUser ? "tonal" : "text", true, asUser ? "Check" : "Close"),
         sub("标记只给模型看，QQ 消息里不会出现")]));
 
       // Mentions are a group-only affordance; QQ renders them in markdown messages.
-      if (selected.scene === "group") {
+      if (isQQ && selected.scene === "group") {
         composer.push(flow("mention-row", [
           button("mention", mentionOpen ? "收起成员" : "@ 群成员", () => run(async () => {
             if (mentionOpen) { setMentionOpen(false); return; }
@@ -306,10 +315,11 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
       }
 
       composer.push(flow("send-actions", [
-        button("sticker", stickerOpen ? "收起表情" : "表情包", () => run(async () => {
+        // Stickers send as a proactive QQ image; the other providers cannot do that.
+        ...(isQQ ? [button("sticker", stickerOpen ? "收起表情" : "表情包", () => run(async () => {
           if (stickerOpen) { setStickerOpen(false); return; }
           await loadStickers(); setStickerOpen(true);
-        }), stickerOpen ? "tonal" : "text", true, "EmojiEmotions"),
+        }), stickerOpen ? "tonal" : "text", true, "EmojiEmotions")] : []),
         button("attachment", media ? "移除附件" : "添加附件", () => run(async () => {
           if (media) { setMedia(null); return; }
           const picked = await ctx.openFilePicker({ picker: "document" });
@@ -317,7 +327,7 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
         }), "text", true, media ? "Close" : "AttachFile"),
         button("send", media ? "发送附件" : "发送", () => run(async () => {
           const fields = media ? { media } : { text: draft.trim() };
-          const tagged = { ...fields, as_user: asUser, ...(reference === undefined ? {} : { message_reference: reference }) };
+          const tagged = { ...fields, ...(isQQ ? { as_user: asUser } : {}), ...(reference === undefined ? {} : { message_reference: reference }) };
           // QQ is the only channel that can start a conversation proactively; wechat and
           // feishu still require a reply target, so they keep the passive path.
           const proactive = selected.channel === "qq" && reply === null;
