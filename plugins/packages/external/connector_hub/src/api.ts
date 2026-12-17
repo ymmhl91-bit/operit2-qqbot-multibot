@@ -60,7 +60,7 @@ export type RouteRequest = { channel: Channel } & (
   /** Sends to an existing conversation without needing a pending inbound message. */
   | ({ action: "send"; conversationKey: string } & SendFields)
   /** Sends to an explicit target; only QQ accepts this form and it must name an account. */
-  | ({ action: "send"; conversationKey?: undefined; scene: "c2c" | "group"; target: string; accountId: string; bot_id: string } & SendFields)
+  | ({ action: "send"; conversationKey?: undefined; scene: "c2c" | "group"; target: string; accountId: string; bot_id?: string } & SendFields)
   | { action: "configure"; capture: boolean; conversationIds: string[] | null; channelOnlyWhenNoAuto: boolean }
 );
 /** One bot account under a channel; channels without account support report none. */

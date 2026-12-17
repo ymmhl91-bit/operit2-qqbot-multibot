@@ -27,4 +27,12 @@ const { deleteStickers } = require(path.join(root, "stickers.js"));
   assert.strictEqual(files.get(`${DIR}/nested/evil.gif`), "evil", "nested files remain untouched");
   assert.strictEqual(files.get("/virtual/android/sdcard/Download/outside.gif"), "outside", "outside files remain untouched");
   process.stdout.write("ok: sticker deletion uses an enumerated direct-child allow-list\n");
+
+  // A name with consecutive dots is a normal file. Import and listing accept it, so
+  // deletion must accept it too; otherwise the sticker shows up but can never be removed.
+  files.set(`${DIR}/a..b.gif`, "dots");
+  const dots = await deleteStickers([`${DIR}/a..b.gif`]);
+  assert.strictEqual(dots, 1, "a direct child with consecutive dots is deletable");
+  assert.strictEqual(files.has(`${DIR}/a..b.gif`), false, "the dotted file is gone");
+  process.stdout.write("ok: consecutive dots in a filename do not block deletion\n");
 })().catch(error => { process.stderr.write(`FAILED: ${error.message}\n`); process.exit(1); });

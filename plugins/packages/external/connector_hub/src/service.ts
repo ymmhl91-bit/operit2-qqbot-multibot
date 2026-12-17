@@ -183,12 +183,18 @@ export async function dispatch(payload: Request, caller: string): Promise<unknow
         if (channel !== "qq" || typeof payload.target !== "string" || !payload.target) throw Error("请选择会话或填写发送目标");
         await validateQqAccount(payload.accountId, payload.bot_id, true);
       }
-      if (payload.action === "send" && payload.conversationKey !== undefined && channel === "qq") {
+      // A QQ send always speaks as the account that owns the conversation. The caller
+      // may omit the selector, so derive it here instead of skipping the check: a
+      // mismatched appId or bot id must fail rather than reach another bot's token.
+      let sendingAccount: string | undefined;
+      if (channel === "qq" && payload.action === "send" && payload.conversationKey !== undefined) {
         const conversation = await requireQqConversation(channel, payload.conversationKey);
         if (payload.accountId !== undefined && payload.accountId !== conversation.accountId) throw Error("所选 QQ 账号与会话不匹配");
-        await validateQqAccount(payload.accountId, payload.bot_id, false);
+        sendingAccount = conversation.accountId;
+        await validateQqAccount(sendingAccount, payload.bot_id, true);
       }
-      const { text, media, markdown, post, card, message_reference, as_user, bot_id, accountId } = payload;
+      const { text, media, markdown, post, card, message_reference, as_user, bot_id } = payload;
+      const accountId = payload.action === "send" && channel === "qq" ? sendingAccount : undefined;
       const address = payload.action === "reply" ? { key: payload.key } : { conversationKey: payload.conversationKey };
       const result = await bot<{ response: unknown; sentBy?: { bot_id: string; name: string; app_id: string } }>(channel, {
         action: payload.action, ...address, text, media, markdown, post, card,
@@ -241,14 +247,25 @@ async function requireQqConversation(channel: Channel, conversationKey: string, 
   return conversation;
 }
 
+/**
+ * Verifies the console's account choice against the accounts the QQ provider reports.
+ *
+ * An older provider does not report an internal bot id, so that field is optional;
+ * the appId must always exist, and when both sides carry a bot id they must agree.
+ * Never fall back to a default account: sending with the wrong token makes QQ answer
+ * 11255 and the operator sees a silent failure.
+ */
 async function validateQqAccount(accountId: unknown, botId: unknown, required: boolean): Promise<void> {
-  if (typeof accountId !== "string" || accountId.trim() === "" || typeof botId !== "string" || botId.trim() === "") {
+  if (typeof accountId !== "string" || accountId.trim() === "") {
     if (required) throw Error("请选择一个 QQ 机器人账号后再发送");
     return;
   }
   const listed = await bot<{ accounts: Array<{ accountId: string; botId?: string }> }>("qq", { action: "accounts" });
-  const match = listed.accounts?.find(item => item.accountId === accountId && item.botId === botId);
-  if (!match) throw Error("所选 QQ 机器人账号不存在或账号标识不匹配");
+  const match = listed.accounts?.find(item => item.accountId === accountId);
+  if (!match) throw Error("所选 QQ 机器人账号不存在");
+  if (typeof botId === "string" && botId !== "" && match.botId !== undefined && match.botId !== botId) {
+    throw Error("所选 QQ 机器人账号标识不匹配");
+  }
 }
 
 export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> {

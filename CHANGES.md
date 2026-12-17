@@ -280,7 +280,17 @@
 
 QQ Gateway 协议、消息收发、Waifu 依赖、附件、引用、channel.v1 其余语义、installation_scope: device。
 
-## plugins/packages/external/connector_hub（1.1.0 -> 1.2.13）
+## plugins/packages/external/connector_hub（1.1.0 -> 1.2.14）
+
+### 1.2.14
+
+- 修 1.2.13 的 5 处问题（市场审核指出）
+  - 微信/飞书发送不再附带 QQ 专用 `message_reference`；QQ 专属字段全部收进 `isQQ` 分支
+  - QQ 向已有会话发送时，即使调用方省略 `accountId` 也从会话推导实际账号并校验；
+    单独的 `bot_id` 会与会话归属核对，不匹配直接拒绝
+  - 切换会话时折叠 @ 成员面板，下次展开按新群重新加载
+  - 文件名含连续点号（如 `a..b.gif`）的直属图片现在可删除；导入/列表/删除统一同一套规则
+- manifest.json: 版本 1.2.14
 
 ### 1.2.13
 

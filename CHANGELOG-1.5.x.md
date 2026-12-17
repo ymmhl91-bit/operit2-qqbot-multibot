@@ -3,7 +3,7 @@
 按主题组织，便于排查时快速定位。逐版本流水见 [CHANGES.md](CHANGES.md)。
 
 上游基线：`qqbot@1.4.2`、`connector_hub@1.1.0`（[AAswordman/Operit2](https://github.com/AAswordman/Operit2)）
-本仓库范围：`qqbot 1.4.2 → 1.5.18`、`connector_hub 1.1.0 → 1.2.13`
+本仓库范围：`qqbot 1.4.2 → 1.5.18`、`connector_hub 1.1.0 → 1.2.14`
 许可证：AGPL-3.0
 
 ---
@@ -403,3 +403,4 @@ await Tools.Chat.sendMessage({ ..., turn: { kind: "record_only" } });
 
 | v1.0.22 | connector_hub 1.2.12（QQ 专属隔离） |
 | v1.0.23 | qqbot-1.5.18 + connector_hub-1.2.13（表情包删除加固 / 账号绑定 / 飞书发送限制） |
+| v1.0.24 | connector_hub-1.2.14（修 1.2.13 的跨渠道引用 / 账号推导 / 成员面板 / 文件名点号） |

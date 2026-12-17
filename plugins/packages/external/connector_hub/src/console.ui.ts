@@ -206,7 +206,7 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   }, [login?.qrContent]);
 
   const nodes: ComposeNode[] = [];
-  const closeConversation = () => { selectedKeyRef.current = ""; select(null); setHistory(null); setReply(null); setDraft(""); setMedia(null); setMembers([]); setMembersKey(""); setStickerOpen(false); setStickers([]); setPicked([]); setManualAccountId(""); setManualTarget(""); setNotice(""); setError(""); };
+  const closeConversation = () => { selectedKeyRef.current = ""; select(null); setHistory(null); setReply(null); setDraft(""); setMedia(null); setMembers([]); setMembersKey(""); setMentionOpen(false); setStickerOpen(false); setStickers([]); setPicked([]); setManualAccountId(""); setManualTarget(""); setNotice(""); setError(""); };
   const conversations = data?.conversations ?? [];
   const connectorFor = (channel: Channel) => data?.connectors.find(connector => connector.channel === channel);
   /** Names the bot that owns one account id; channels without account metadata stay silent. */
@@ -214,7 +214,10 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
     connectorFor(channel)?.accounts?.find(account => account.accountId === accountId)?.name ?? "";
   const openConversation = (item: Conversation) => run(async () => {
     selectedKeyRef.current = item.key;
-    await load(item); select(item); setReply(null); setDraft(""); setMedia(null); setMembers([]); setMembersKey(""); setStickerOpen(false); setStickers([]); setPicked([]); setManualAccountId(item.channel === "qq" ? "" : ""); setManualTarget(""); setView("conversations");
+    await load(item); select(item); setReply(null); setDraft(""); setMedia(null); setMembers([]); setMembersKey("");
+    // A collapsed panel re-reads the new group's roster on the next open; keeping it
+    // expanded would show an empty list until the user toggled it twice.
+    setMentionOpen(false); setStickerOpen(false); setStickers([]); setPicked([]); setManualAccountId(""); setManualTarget(""); setView("conversations");
   });
   const openList = (channel: Channel | null) => { closeConversation(); setQuery(""); setFilter(channel); setAccountFilter(""); return show("conversations"); };
   const sessionRow = (item: Conversation) => {
@@ -342,7 +345,10 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
         button("send", media ? "发送附件" : "发送", () => run(async () => {
           const fields = media ? { media } : { text: draft.trim() };
           const account = isQQ ? connectorFor("qq")?.accounts?.find(item => item.accountId === selected.accountId) : undefined;
-          const tagged = { ...fields, ...(isQQ ? { accountId: selected.accountId, bot_id: account?.botId, as_user: asUser } : {}), ...(reference === undefined ? {} : { message_reference: reference }) };
+          // Every QQ-only field is gated here: wechat and feishu keep their original
+          // reply-key path and must never receive message_reference or the operator tag.
+          const tagged = { ...fields, ...(isQQ ? { accountId: selected.accountId, ...(account?.botId === undefined ? {} : { bot_id: account.botId }), as_user: asUser,
+            ...(reference === undefined ? {} : { message_reference: reference }) } : {}) };
           // QQ is the only channel that can start a conversation proactively; wechat and
           // feishu still require a reply target, so they keep the passive path.
           const proactive = selected.channel === "qq" && reply === null;
@@ -426,9 +432,10 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
             flow("manual-send", [button("manual-send", "发送", () => run(async () => {
               if (!manualAccountId || !manualTarget.trim() || !manualText.trim()) return;
               const account = qqAccounts.find(item => item.accountId === manualAccountId);
-              if (!account?.botId) throw Error("所选 QQ 机器人没有可用的账号标识");
+              if (!account) throw Error("所选 QQ 机器人不在当前账号列表里");
               const result = await call<{ sentBy?: { name: string } }>({ action: "send", channel: "qq",
-                accountId: manualAccountId, bot_id: account.botId, scene: manualScene, target: manualTarget.trim(), text: manualText.trim(), as_user: asUser });
+                accountId: manualAccountId, ...(account.botId === undefined ? {} : { bot_id: account.botId }),
+                scene: manualScene, target: manualTarget.trim(), text: manualText.trim(), as_user: asUser });
               setManualText("");
               setNotice(result.sentBy ? `已由 ${result.sentBy.name} 发送` : "已发送");
             }), "primary", !!(manualAccountId && manualTarget.trim() && manualText.trim()), "Send")]),

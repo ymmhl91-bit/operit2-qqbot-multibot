@@ -67,7 +67,7 @@ function directStickerPath(value: unknown): string | null {
   const prefix = `${STICKER_DIR}/`;
   if (!value.startsWith(prefix)) return null;
   const relative = value.slice(prefix.length);
-  if (!relative || relative.includes("/") || relative.includes("\\") || relative === "." || relative === ".." || relative.includes("..")) return null;
+  if (!relative || relative.includes("/") || relative.includes("\\") || relative === "." || relative === "..") return null;
   if (!isStickerFile(relative)) return null;
   return `${STICKER_DIR}/${relative}`;
 }

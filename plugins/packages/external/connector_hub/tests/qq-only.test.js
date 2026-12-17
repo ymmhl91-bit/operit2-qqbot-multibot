@@ -38,8 +38,14 @@ const ui = require("fs").readFileSync(path.join(root, "console.ui.js"), "utf8");
   say("ok: mention, operator tag and rename are QQ-only");
 
   // 5. as_user must not be attached to non-QQ sends.
-  assert.ok(/isQQ \? \{ accountId: selected\.accountId, bot_id: account\?\.botId, as_user: asUser \} : \{\}/.test(ui),
+  assert.ok(/isQQ \? \{ accountId: selected\.accountId, \.\.\.\(account\?\.botId === undefined \? \{\} : \{ bot_id: account\.botId \}\), as_user: asUser,/.test(ui),
     "as_user and the selected QQ account must only be sent for QQ");
+
+  // The quote field is QQ-only too: wechat/feishu keep their reply-key path, and the
+  // service rejects message_reference for them.
+  assert.ok(/isQQ \? \{[\s\S]{0,400}?message_reference: reference[\s\S]{0,40}?\} : \{\}\)/.test(ui),
+    "message_reference must be built only inside the QQ branch");
+  say("ok: the quote field is never attached to non-QQ sends");
   say("ok: the operator tag is never attached to non-QQ sends");
 
   say("\nall QQ-only checks passed");
