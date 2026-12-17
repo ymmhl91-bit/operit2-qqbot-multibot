@@ -4,7 +4,16 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.16）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.17）
+
+### 1.5.17
+
+- `channel.v1` 的 `history` 新增 `inboundOnly`
+  - 根因：`history()` 把机器人自己的发送合并进最新窗口。手动发几条后窗口被出站消息填满，
+    真实成员被挤出去；而出站消息又不可能成为 @ 目标，于是成员名单变空
+  - 关键：排除必须在**切片之前**，事后过滤没用（窗口已经被占满）
+  - `channel-store.history()` 新增 `inboundOnly` 参数，在取 `slice(-limit)` 前就排除 `outgoing`
+- manifest.json: 版本 1.5.17
 
 ### 1.5.16
 
@@ -263,7 +272,15 @@
 
 QQ Gateway 协议、消息收发、Waifu 依赖、附件、引用、channel.v1 其余语义、installation_scope: device。
 
-## plugins/packages/external/connector_hub（1.1.0 -> 1.2.9）
+## plugins/packages/external/connector_hub（1.1.0 -> 1.2.10）
+
+### 1.2.10
+
+- 修「@ 一次后成员从面板消失」
+  - 根因同上：成员名单请求的窗口被机器人自己的发送填满
+  - 现在请求带 `inboundOnly: true`
+  - tests/members-window.test.js: 60 条出站消息后仍能列出 2 名成员
+- manifest.json: 版本 1.2.10
 
 ### 1.2.9
 
