@@ -127,16 +127,24 @@ async function legacyOutgoing(conversationKey: string): Promise<HistoryMessage[]
   } catch { return []; }
 }
 
-async function history(channel: Channel, payload: Extract<RouteRequest, { action: "history" }>): Promise<History> {
+/**
+ * Reads one conversation's history.
+ *
+ * `inboundOnly` keeps the bot's own sends out of the result. The roster needs this:
+ * outgoing messages crowd the newest window, and since they can never be mentioned
+ * they used to push real members out of view after a few manual sends.
+ */
+async function history(channel: Channel, payload: Extract<RouteRequest, { action: "history" }>, inboundOnly = false): Promise<History> {
   const value = await bot<History & { latestInboundId?: string }>(channel, payload);
   if (value.conversation.channel !== channel || value.conversation.key !== payload.conversationKey) throw Error("会话来源不一致");
-  const out = await legacyOutgoing(payload.conversationKey);
+  const out = inboundOnly ? [] : await legacyOutgoing(payload.conversationKey);
   const rows = [...value.messages.map(({ messageId, authorId, authorName, text, timestamp, receivedAt, media, direction, delivery }) => (
     // authorId must survive: the mention roster keys members by it, and dropping it
     // here made every member invisible to the @-picker even though history had them.
     { messageId, ...(authorId === undefined ? {} : { authorId }), authorName, text, timestamp, receivedAt, media,
       ...(direction === "outgoing" ? { direction, delivery } : { replyKey: replyKey(value, messageId) }) }
-  )), ...out.filter(item => payload.before === undefined || item.receivedAt < payload.before)].sort((a, b) => a.receivedAt - b.receivedAt);
+  )).filter(row => !inboundOnly || !("direction" in row && row.direction === "outgoing")),
+    ...out.filter(item => payload.before === undefined || item.receivedAt < payload.before)].sort((a, b) => a.receivedAt - b.receivedAt);
   const limit = payload.limit ?? 20;
   return { conversation: value.conversation, messages: rows.slice(-limit), truncated: value.truncated || rows.length > limit,
     ...(value.latestInboundId ? { latestReplyKey: replyKey(value, value.latestInboundId) } : {}) };
@@ -223,7 +231,9 @@ export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> 
   }
   if (payload.action === "members") {
     // The roster comes from stored history: QQ exposes no member-list endpoint.
-    const existing = await history(payload.channel, { action: "history", channel: payload.channel, conversationKey: payload.conversationKey, limit: 50 });
+    // Ask the channel for inbound only. Filtering after the fact would still let the
+    // bot's own sends fill the window and hide the real speakers.
+    const existing = await history(payload.channel, { action: "history", channel: payload.channel, conversationKey: payload.conversationKey, limit: 50, inboundOnly: true }, true);
     return { members: rosterOf(existing, payload.channel) };
   }
   if (payload.action === "rename") {

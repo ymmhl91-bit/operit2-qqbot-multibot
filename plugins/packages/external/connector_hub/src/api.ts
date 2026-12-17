@@ -47,7 +47,7 @@ export interface SendFields {
 export type RouteRequest = { channel: Channel } & (
   | { action: "status" | "conversations" }
   | { action: "open_chat"; conversationKey: string }
-  | { action: "history"; conversationKey: string; limit?: number; before?: number }
+  | { action: "history"; conversationKey: string; limit?: number; before?: number; inboundOnly?: boolean }
   | { action: "active_context"; chatId: string }
   | { action: "subscribe"; routes: { conversationKey: string; since: number }[] }
   | { action: "peek"; conversationKey: string; limit?: number }

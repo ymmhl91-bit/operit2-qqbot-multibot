@@ -136,11 +136,13 @@ export class ChannelStore {
       ]);
     }).catch(() => { console.error("[connector] Could not save outbound history"); });
   }
-  async history(key: string, limit = 20, before?: number, authorId?: string, includeOutgoing = false): Promise<ConversationHistory> {
+  async history(key: string, limit = 20, before?: number, authorId?: string, includeOutgoing = false, inboundOnly = false): Promise<ConversationHistory> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50 || (before !== undefined && (!Number.isSafeInteger(before) || before < 0))) throw Error("Invalid history bounds");
     const conversation = await this.get(key);
     const all = (await (await this.open()).collection<ContextMessage[]>("history").get(key))?.value ?? [];
-    const outbound = includeOutgoing ? (await (await this.open()).collection<ContextMessage[]>("outgoing").get(key))?.value ?? [] : [];
+    // inboundOnly must be honoured before slicing, not after: a consumer that wants
+    // speakers cannot have its window filled by the bot's own sends.
+    const outbound = includeOutgoing && !inboundOnly ? (await (await this.open()).collection<ContextMessage[]>("outgoing").get(key))?.value ?? [] : [];
     const filtered = [...all, ...outbound].filter(item => (before === undefined || item.receivedAt < before) && (authorId === undefined || item.authorId === authorId))
       .sort((a,b) => a.receivedAt - b.receivedAt);
     const messages = filtered.slice(-limit).map(item=>({...item})); let remaining = 12000;

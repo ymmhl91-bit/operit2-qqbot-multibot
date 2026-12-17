@@ -532,7 +532,7 @@ class QQBotRuntime {
       case "history": {
         const session=await this.sessions.get(request.conversationKey);
         if(session.accountId!==this.bot.appId)throw Error("会话不属于当前 QQ 账号");
-        return this.sessions.history(session.key,request.limit,request.before,undefined,true);
+        return this.sessions.history(session.key,request.limit,request.before,undefined,true,request.inboundOnly === true);
       }
       case "subscribe": return this.sessions.subscribe(request.consumerId,request.routes,"qq",this.bot.appId);
       case "configure": {

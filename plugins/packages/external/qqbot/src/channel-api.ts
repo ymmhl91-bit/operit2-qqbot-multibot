@@ -115,7 +115,8 @@ export type ChannelRequest =
   | { action: "status" }
   | { action: "conversations" }
   | { action: "open_chat"; conversationKey: string }
-  | { action: "history"; conversationKey: string; limit?: number; before?: number }
+  /** inboundOnly keeps the bot's own sends out of the window, for member rosters. */
+  | { action: "history"; conversationKey: string; limit?: number; before?: number; inboundOnly?: boolean }
   | { action: "subscribe"; consumerId: string; routes: ChannelSubscription[] }
   | { action: "active_context"; chatId: string }
   | { action: "peek"; limit?: number; conversationId?: string; consumerId?: string; conversationKey?: string }
