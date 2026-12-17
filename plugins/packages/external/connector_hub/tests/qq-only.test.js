@@ -38,8 +38,8 @@ const ui = require("fs").readFileSync(path.join(root, "console.ui.js"), "utf8");
   say("ok: mention, operator tag and rename are QQ-only");
 
   // 5. as_user must not be attached to non-QQ sends.
-  assert.ok(/isQQ \? \{ as_user: asUser \} : \{\}/.test(ui),
-    "as_user must only be sent for QQ");
+  assert.ok(/isQQ \? \{ accountId: selected\.accountId, bot_id: account\?\.botId, as_user: asUser \} : \{\}/.test(ui),
+    "as_user and the selected QQ account must only be sent for QQ");
   say("ok: the operator tag is never attached to non-QQ sends");
 
   say("\nall QQ-only checks passed");

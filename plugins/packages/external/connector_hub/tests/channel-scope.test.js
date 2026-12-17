@@ -61,6 +61,27 @@ const svc = require(path.join(root, "service.js"));
   assert.ok(typeof wechatSend === "string" && wechatSend.includes("回复"), "wechat still requires a reply target");
   say("ok: wechat keeps the passive-only send rule");
 
+  // Console-only QQ capabilities must be rejected at the service boundary, not
+  // merely hidden by the UI. A caller cannot smuggle a WeChat key into aliases,
+  // stickers, or member discovery.
+  for (const request of [
+    { action: "stickers", channel: "wechat", conversationKey: "wx" },
+    { action: "sticker_import", channel: "feishu", conversationKey: "fs", paths: ["/tmp/a.gif"] },
+    { action: "sticker_delete", channel: "wechat", conversationKey: "wx", paths: ["/tmp/a.gif"] },
+    { action: "rename", channel: "feishu", conversationKey: "fs", label: "恶意改名" },
+    { action: "members", channel: "wechat", conversationKey: "wx" },
+  ]) {
+    const message = await svc.consoleRequest(request).then(() => "accepted", error => error.message);
+    assert.ok(message.includes("仅适用于 QQ"), `${request.action} must be QQ-only`);
+  }
+  say("ok: QQ-only console operations are guarded by the service");
+
+  // Feishu has no proactive path in the connector hub anymore.
+  const feishuSend = await svc.dispatch({ action: "send", channel: "feishu", text: "hi" }, "com.operit.connector_hub")
+    .then(() => null, error => error.message);
+  assert.ok(typeof feishuSend === "string" && feishuSend.includes("回复"), "feishu cannot proactively send");
+  say("ok: feishu remains reply-only");
+
   say("\nall channel-scope checks passed");
   process.exit(0);
 })().catch(error => { say("FAILED: " + error.message); process.exit(1); });

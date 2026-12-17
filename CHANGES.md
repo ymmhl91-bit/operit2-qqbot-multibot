@@ -4,7 +4,15 @@
 上游基线: plugins/packages/external/qqbot @ 1.4.2, plugins/packages/external/connector_hub @ 1.1.0
 许可证: AGPL-3.0（未变更）
 
-## plugins/packages/external/qqbot（1.4.2 -> 1.5.17）
+## plugins/packages/external/qqbot（1.4.2 -> 1.5.18）
+
+### 1.5.18
+
+- `channel.v1` 的 `send` 支持 `accountId` 严格选号
+  - 控制台选定的 appId 必须真实存在，否则直接报错，不再回退默认机器人
+  - 原因：回退会用错 token，QQ 返回 11255，操作者只看到「已发送」而对方收不到
+  - `accounts` 投影新增 `botId`，供调用方把场景、openid 和发送账号一一对应
+- manifest.json: 版本 1.5.18
 
 ### 1.5.17
 
@@ -272,7 +280,23 @@
 
 QQ Gateway 协议、消息收发、Waifu 依赖、附件、引用、channel.v1 其余语义、installation_scope: device。
 
-## plugins/packages/external/connector_hub（1.1.0 -> 1.2.10）
+## plugins/packages/external/connector_hub（1.1.0 -> 1.2.13）
+
+### 1.2.13
+
+- 加固用户表情包删除（安全）
+  - 旧实现只比对字符串前缀就把原路径交给删除接口，`../` 或嵌套路径可能越出表情包目录
+  - 现在先枚举目录直属图片，再按白名单删除；解析后仍要求是该目录的直属文件
+  - tests/stickers-security.test.js 守住穿越路径、嵌套路径与越界路径
+- QQ 专属能力补上服务端校验
+  - 表情包读取/导入/删除、重命名、群成员都要求 QQ 会话；重命名和 @ 成员还按会话真实归属核对
+  - 微信/飞书的 `send` 不再接受 `as_user`、`message_reference` 和账号绑定字段
+- 飞书无回复目标时不再显示输入框，也不再走主动发送
+- QQ 手动发送绑定实际发送账号
+  - 已知会话携带该会话的 `accountId`；手动填 openid 必须先选 QQ 机器人
+  - 未选账号或账号与会话不匹配时服务端拒绝，不回退默认机器人
+- 群成员列表按会话刷新，切换群聊后不会残留上一群的成员
+- manifest.json: 版本 1.2.13
 
 ### 1.2.10
 

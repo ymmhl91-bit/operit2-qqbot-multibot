@@ -36,7 +36,11 @@ globalThis.Tools = {
   Files: { async exists() { return { exists: false }; }, async list() { return { entries: [] }; }, async mkdir() { return {}; }, async copy() { return {}; }, async deleteFile() { return {}; } },
 };
 globalThis.ToolPkg = { getLocalDataDir: () => "/tmp", callDependency: async (pkg, method, payload) => {
-  if (method === "channel.v1") return payload.action === "history" ? historyPayload : { conversations: [] };
+  if (method === "channel.v1") {
+    if (payload.action === "history") return historyPayload;
+    if (payload.action === "open_chat") return historyPayload.conversation;
+    return { conversations: [] };
+  }
   if (method === "settings.get") return { emojis: {} };
   return [];
 } };

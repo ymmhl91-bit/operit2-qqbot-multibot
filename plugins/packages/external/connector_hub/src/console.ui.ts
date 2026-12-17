@@ -52,6 +52,7 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   const [manualOpen, setManualOpen] = ctx.useState("manualOpen", false);
   const [manualScene, setManualScene] = ctx.useState<"c2c" | "group">("manualScene", "c2c");
   const [manualTarget, setManualTarget] = ctx.useState("manualTarget", "");
+  const [manualAccountId, setManualAccountId] = ctx.useState("manualAccountId", "");
   const [manualText, setManualText] = ctx.useState("manualText", "");
   // Rename draft: keyed by conversation so only one row is edited at a time.
   const [renameKey, setRenameKey] = ctx.useState("renameKey", "");
@@ -59,6 +60,8 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   // Mention picker: only groups have a roster, and only markdown messages render it.
   const [mentionOpen, setMentionOpen] = ctx.useState("mentionOpen", false);
   const [members, setMembers] = ctx.useState<GroupMember[]>("members", []);
+  const [membersKey, setMembersKey] = ctx.useState("membersKey", "");
+  const selectedKeyRef = ctx.useRef("selectedKey", "");
   const [notice, setNotice] = ctx.useState("notice", "");
   const [error, setError] = ctx.useState("error", "");
   const [busy, setBusy] = ctx.useState("busy", false);
@@ -87,9 +90,11 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   }
   /** Loads the roster for the open group; a private chat has none. */
   async function loadMembers(): Promise<void> {
-    if (!selected || selected.scene !== "group") { setMembers([]); return; }
-    const result = await call<{ members: GroupMember[] }>({ action: "members", channel: selected.channel, conversationKey: selected.key });
-    setMembers(result.members);
+    if (!selected || selected.channel !== "qq" || selected.scene !== "group") { setMembers([]); setMembersKey(""); return; }
+    const key = selected.key;
+    setMembersKey(key);
+    const result = await call<{ members: GroupMember[] }>({ action: "members", channel: "qq", conversationKey: key });
+    if (selectedKeyRef.current === key) setMembers(result.members);
   }
 
   /** Appends a mention token to the draft; QQ renders it only in markdown. */
@@ -100,7 +105,7 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
 
   /** Saves a display name; the conversation key and platform title are untouched. */
   async function saveRename(key: string, label: string): Promise<void> {
-    await call({ action: "rename", conversationKey: key, label });
+    await call({ action: "rename", channel: "qq", conversationKey: key, label });
     setRenameKey(""); setRenameDraft("");
     await refresh();
     if (selected?.key === key) await load({ ...selected, title: label.trim() || selected.title });
@@ -109,7 +114,8 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
 
   /** Reloads both sticker sources; failures leave the previous list visible. */
   async function loadStickers(): Promise<void> {
-    const result = await call<{ dir: string; groups: StickerGroup[] }>({ action: "stickers" });
+    if (!selected || selected.channel !== "qq") return;
+    const result = await call<{ dir: string; groups: StickerGroup[] }>({ action: "stickers", channel: "qq", conversationKey: selected.key });
     setStickers(result.groups);
     setStickerDir(result.dir);
     // Keep the selected tab valid when the user library appears or disappears.
@@ -122,7 +128,8 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
     // Only QQ can start a conversation with an image; the other providers reject it.
     if (selected.channel !== "qq") return;
     const media: Media = { kind: "image", source: path, fileName: path.split(/[\/]/).pop() };
-    await call({ action: "send", channel: selected.channel, conversationKey: selected.key, media, as_user: asUser });
+    const account = connectorFor("qq")?.accounts?.find(item => item.accountId === selected.accountId);
+    await call({ action: "send", channel: "qq", conversationKey: selected.key, accountId: selected.accountId, bot_id: account?.botId, media, as_user: asUser });
     setNotice("表情包已发送");
     try { await load(selected); } catch { /* keep the send result */ }
   }
@@ -131,7 +138,8 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   async function importStickers(): Promise<void> {
     const pickedFiles = await ctx.openFilePicker({ picker: "image", allowMultiple: true });
     if (pickedFiles.cancelled || pickedFiles.files.length === 0) return;
-    const result = await call<{ saved: string[]; groups: StickerGroup[] }>({ action: "sticker_import", paths: pickedFiles.files.map(file => file.path) });
+    if (!selected || selected.channel !== "qq") return;
+    const result = await call<{ saved: string[]; groups: StickerGroup[] }>({ action: "sticker_import", channel: "qq", conversationKey: selected.key, paths: pickedFiles.files.map(file => file.path) });
     setStickers(result.groups);
     setStickerTab("user:all");
     setStickerManage(false); setPicked([]);
@@ -141,7 +149,8 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   /** Deletes the multi-selected stickers after an explicit confirmation step. */
   async function deleteStickers(): Promise<void> {
     if (picked.length === 0) return;
-    const result = await call<{ removed: number; groups: StickerGroup[] }>({ action: "sticker_delete", paths: picked });
+    if (!selected || selected.channel !== "qq") return;
+    const result = await call<{ removed: number; groups: StickerGroup[] }>({ action: "sticker_delete", channel: "qq", conversationKey: selected.key, paths: picked });
     setStickers(result.groups);
     setStickerManage(false); setPicked([]);
     setNotice(`已删除 ${result.removed} 个表情包`);
@@ -157,12 +166,13 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   }
   // Stickers are read once per view entry; the folder rarely changes mid-session.
   ctx.useEffect("stickers", () => {
-    if (view !== "conversations") return () => {};
+    if (view !== "conversations" || !selected || selected.channel !== "qq") return () => {};
     let active = true;
-    void (async () => { try { const result = await call<{ dir: string; groups: StickerGroup[] }>({ action: "stickers" });
+    const key = selected.key;
+    void (async () => { try { const result = await call<{ dir: string; groups: StickerGroup[] }>({ action: "stickers", channel: "qq", conversationKey: key });
       if (active) { setStickers(result.groups); setStickerDir(result.dir); } } catch { /* picker stays empty */ } })();
     return () => { active = false; };
-  }, [view]);
+  }, [view, selected?.key, selected?.channel]);
 
   ctx.useEffect("refresh", () => {
     let active = true;
@@ -196,14 +206,15 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
   }, [login?.qrContent]);
 
   const nodes: ComposeNode[] = [];
-  const closeConversation = () => { select(null); setHistory(null); setReply(null); setDraft(""); setMedia(null); setNotice(""); setError(""); };
+  const closeConversation = () => { selectedKeyRef.current = ""; select(null); setHistory(null); setReply(null); setDraft(""); setMedia(null); setMembers([]); setMembersKey(""); setStickerOpen(false); setStickers([]); setPicked([]); setManualAccountId(""); setManualTarget(""); setNotice(""); setError(""); };
   const conversations = data?.conversations ?? [];
   const connectorFor = (channel: Channel) => data?.connectors.find(connector => connector.channel === channel);
   /** Names the bot that owns one account id; channels without account metadata stay silent. */
   const accountName = (channel: Channel, accountId: string): string =>
     connectorFor(channel)?.accounts?.find(account => account.accountId === accountId)?.name ?? "";
   const openConversation = (item: Conversation) => run(async () => {
-    await load(item); select(item); setReply(null); setDraft(""); setMedia(null); setView("conversations");
+    selectedKeyRef.current = item.key;
+    await load(item); select(item); setReply(null); setDraft(""); setMedia(null); setMembers([]); setMembersKey(""); setStickerOpen(false); setStickers([]); setPicked([]); setManualAccountId(item.channel === "qq" ? "" : ""); setManualTarget(""); setView("conversations");
   });
   const openList = (channel: Channel | null) => { closeConversation(); setQuery(""); setFilter(channel); setAccountFilter(""); return show("conversations"); };
   const sessionRow = (item: Conversation) => {
@@ -236,7 +247,7 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
 
   if (view === "conversations" && selected) {
     const target = reply ?? history?.latestReplyKey ?? [...(history?.messages ?? [])].reverse().find(item => item.replyKey)?.replyKey;
-    const canSend = !!target || selected.channel === "feishu";
+    const canSend = !!target;
     // Every capability added in 1.2.4+ is QQ-only. The other providers keep the
     // exact interaction they had before, which is what the market review requires.
     const isQQ = selected.channel === "qq";
@@ -299,10 +310,13 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
           }), mentionOpen ? "tonal" : "text", true, "AlternateEmail"),
         ]));
         if (mentionOpen) {
-          const panel: ComposeNode[] = members.length === 0
+          // The roster is bound to the open conversation: a stale list from the
+          // previous group must never be clickable in the new one.
+          const roster = membersKey === selected.key ? members : [];
+          const panel: ComposeNode[] = roster.length === 0
             ? [empty("mention-empty", "PersonOff", "还没有可 @ 的成员", "群里有人发言后，这里会列出他们")]
             : [ui.FlowRow({ key: "mention-list", fillMaxWidth: true, spacing: 6, runSpacing: 6 },
-                members.slice(0, 30).map(member => ui.Surface({ key: `mention-${member.id}`, shape: { cornerRadius: 99 },
+                roster.slice(0, 30).map(member => ui.Surface({ key: `mention-${member.id}`, shape: { cornerRadius: 99 },
                   containerColor: colors.surfaceContainerHighest,
                   ...(busy ? {} : { onClick: () => insertMention(member) }) },
                   ui.Row({ padding: { horizontal: 12, vertical: 8 }, spacing: 6, verticalAlignment: "center" }, [
@@ -327,7 +341,8 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
         }), "text", true, media ? "Close" : "AttachFile"),
         button("send", media ? "发送附件" : "发送", () => run(async () => {
           const fields = media ? { media } : { text: draft.trim() };
-          const tagged = { ...fields, ...(isQQ ? { as_user: asUser } : {}), ...(reference === undefined ? {} : { message_reference: reference }) };
+          const account = isQQ ? connectorFor("qq")?.accounts?.find(item => item.accountId === selected.accountId) : undefined;
+          const tagged = { ...fields, ...(isQQ ? { accountId: selected.accountId, bot_id: account?.botId, as_user: asUser } : {}), ...(reference === undefined ? {} : { message_reference: reference }) };
           // QQ is the only channel that can start a conversation proactively; wechat and
           // feishu still require a reply target, so they keep the passive path.
           const proactive = selected.channel === "qq" && reply === null;
@@ -387,16 +402,20 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
           flow("manual-toggle", [button("manual-open", manualOpen ? "收起手动发送" : "发到其他目标", () => { setManualOpen(!manualOpen); setNotice(""); }, "text", true, "AlternateEmail")]),
         ];
         if (manualOpen) {
+          const qqAccounts = connectorFor("qq")?.accounts ?? [];
           manualPanel.push(
+            ui.SegmentedControl({ key: "manual-account", value: manualAccountId, enabled: !busy,
+              options: [{ value: "", label: "选择 QQ 机器人" }, ...qqAccounts.map(account => ({ value: account.accountId, label: `${account.name} · ${account.accountId}` }))],
+              onValueChange: (value: string) => { setManualAccountId(value); setManualTarget(""); } }),
             ui.SegmentedControl({ key: "manual-scene", value: manualScene, enabled: !busy,
               options: [{ value: "c2c", label: "私聊 openid" }, { value: "group", label: "群 openid" }],
               onValueChange: (value: string) => setManualScene(value === "group" ? "group" : "c2c") }),
             // Known conversations are one tap away; the raw field stays for new targets.
-            ...(conversations.length > 0 ? [sub("从已知会话选择")] : []),
-            ...(conversations.length > 0 ? [ui.FlowRow({ key: "manual-picks", fillMaxWidth: true, spacing: 6, runSpacing: 6 },
-              conversations.slice(0, 30).map(item => ui.Surface({ key: `pick-${item.key}`, shape: { cornerRadius: 10 },
+            ...(conversations.filter(item => item.channel === "qq").length > 0 ? [sub("从已知会话选择")] : []),
+            ...(conversations.filter(item => item.channel === "qq").length > 0 ? [ui.FlowRow({ key: "manual-picks", fillMaxWidth: true, spacing: 6, runSpacing: 6 },
+              conversations.filter(item => item.channel === "qq").slice(0, 30).map(item => ui.Surface({ key: `pick-${item.key}`, shape: { cornerRadius: 10 },
                 containerColor: manualTarget === item.conversationId ? colors.primaryContainer : colors.surfaceContainerHighest,
-                ...(busy ? {} : { onClick: () => { setManualScene(item.scene); setManualTarget(item.conversationId); setNotice(""); } }) },
+                ...(busy ? {} : { onClick: () => { setManualScene(item.scene); setManualTarget(item.conversationId); setManualAccountId(item.accountId); setNotice(""); } }) },
                 ui.Column({ padding: { horizontal: 10, vertical: 8 }, spacing: 2 }, [
                   text(item.title, "labelLarge", { maxLines: 1, overflow: "ellipsis" }),
                   sub([item.scene === "group" ? "群聊" : "私聊", accountName(item.channel, item.accountId)].filter(Boolean).join(" · ")),
@@ -405,13 +424,15 @@ export default function consoleScreen(ctx: ComposeDslContext): ComposeNode {
             field("manual-target", manualScene === "group" ? "群 group_openid" : "用户 openid", manualTarget, setManualTarget),
             field("manual-text", "消息内容", manualText, setManualText, { singleLine: false }),
             flow("manual-send", [button("manual-send", "发送", () => run(async () => {
-              if (!manualTarget.trim() || !manualText.trim()) return;
-              const result = await call<{ sentBy?: { name: string } }>({ action: "send", channel: selected.channel,
-                scene: manualScene, target: manualTarget.trim(), text: manualText.trim(), as_user: asUser });
+              if (!manualAccountId || !manualTarget.trim() || !manualText.trim()) return;
+              const account = qqAccounts.find(item => item.accountId === manualAccountId);
+              if (!account?.botId) throw Error("所选 QQ 机器人没有可用的账号标识");
+              const result = await call<{ sentBy?: { name: string } }>({ action: "send", channel: "qq",
+                accountId: manualAccountId, bot_id: account.botId, scene: manualScene, target: manualTarget.trim(), text: manualText.trim(), as_user: asUser });
               setManualText("");
               setNotice(result.sentBy ? `已由 ${result.sentBy.name} 发送` : "已发送");
-            }), "primary", !!(manualTarget.trim() && manualText.trim()), "Send")]),
-            sub("openid 按机器人分别生成。手动填写的 openid 必须属于当前这个机器人，否则会得到 11255 或 304076。"),
+            }), "primary", !!(manualAccountId && manualTarget.trim() && manualText.trim()), "Send")]),
+            sub("必须先选择实际发送的 QQ 机器人。openid 按机器人分别生成；目标不属于所选机器人时会被拒绝。"),
           );
         }
         nodes.push(card("manual-send", manualPanel));

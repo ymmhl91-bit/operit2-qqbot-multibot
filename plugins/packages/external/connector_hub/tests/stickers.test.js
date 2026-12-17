@@ -62,6 +62,21 @@ const { listStickers, importStickers, deleteStickers, isStickerFile, STICKER_DIR
   assert.strictEqual(files.has(`${DIR}/b.png`), false, "the sticker is gone");
   say("ok: delete is limited to the sticker folder");
 
+  // Only directly enumerated files may be removed. Prefix checks alone are not
+  // sufficient because the host may resolve parent segments before deleting.
+  files.set(`${DIR}/safe.gif`, "x");
+  const untouched = [...files.keys()].filter(item => item !== `${DIR}/safe.gif`);
+  const escaped = await deleteStickers([
+    `${DIR}/../safe.gif`,
+    `${DIR}/nested/evil.gif`,
+    `${DIR}/safe.gif/../evil.gif`,
+    `${DIR}/safe.gif`,
+  ]);
+  assert.strictEqual(escaped, 1, "only the enumerated direct child is deleted");
+  assert.strictEqual(files.has(`${DIR}/safe.gif`), false, "the legitimate direct child is removable");
+  assert.ok(untouched.every(item => files.has(item)), "path traversal attempts do not delete other files");
+  say("ok: sticker deletion rejects traversal and nested paths");
+
   // A plain console message must not reuse a passive reply target. QQ answers 200 for
   // a msg_id past its window and then drops the message, so the panel would report
   // success while the recipient never sees anything.

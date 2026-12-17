@@ -38,6 +38,7 @@ globalThis.Tools = {
 };
 globalThis.ToolPkg = { getLocalDataDir: () => "/tmp", callDependency: async (pkg, method, payload) => {
   if (method !== "channel.v1") return method === "settings.get" ? { emojis: {} } : [];
+  if (payload.action === "open_chat") return { key: KEY, channel: "qq", accountId: "1906482959", scene: "group", conversationId: "976FA7CA0A5DDBB1558BD05F479DBD70", title: "t", chatId: null, lastMessageAt: 2000 };
   if (payload.action !== "history") return { conversations: [] };
   asked = payload;
   // Honour inboundOnly like the real channel does: exclude the bot's own sends

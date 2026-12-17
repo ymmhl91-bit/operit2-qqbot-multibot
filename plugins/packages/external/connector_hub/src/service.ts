@@ -1,5 +1,5 @@
 import { CHANNELS, PACKAGE, type Channel, type Connector, type ConnectorAccount, type ChannelStatus, type Dashboard, type History,
-  type HistoryMessage, type Media, type Message, type Request, type Responses, type RouteRequest, type SendFields } from "./api.js";
+  type HistoryMessage, type Media, type Message, type Request, type Responses, type RouteRequest, type SendFields, type Conversation } from "./api.js";
 import type { Storage } from "../../../../types/storage.js";
 import { deleteStickers, importStickers, listStickers, STICKER_DIR, STICKER_DISPLAY_DIR } from "./stickers.js";
 import { defaultLabel, readAliases, writeAlias } from "./aliases.js";
@@ -34,12 +34,13 @@ export type ConsoleDashboard = Omit<Dashboard, "connectors"> & {
 export type ConsoleAttachment = { fileName: string; mimeType: string; contentBase64: string };
 /** One emoji bucket: the model's own library or the operator's shared folder. */
 export type StickerGroup = { id: string; label: string; kind: "model" | "user"; items: string[] };
+type QqConsoleContext = { channel: "qq"; conversationKey: string };
 export type ConsoleRequest = Request | Manage | ({ action: "console_reply"; channel: Channel; conversationKey: string; key: string } & SendFields)
   | { action: "attachment"; channel: Channel; conversationKey: string; messageId: string; index: number }
-  | { action: "stickers" }
-  | { action: "sticker_import"; paths: string[] }
-  | { action: "sticker_delete"; paths: string[] }
-  | { action: "rename"; conversationKey: string; label: string }
+  | ({ action: "stickers" } & QqConsoleContext)
+  | ({ action: "sticker_import"; paths: string[] } & QqConsoleContext)
+  | ({ action: "sticker_delete"; paths: string[] } & QqConsoleContext)
+  | ({ action: "rename"; label: string } & QqConsoleContext)
   | { action: "members"; channel: Channel; conversationKey: string };
 
 async function bot<T>(channel: Channel, payload: object): Promise<T> {
@@ -172,17 +173,30 @@ export async function dispatch(payload: Request, caller: string): Promise<unknow
     case "reply":
     case "send": {
       validateSend(channel, payload);
-      // QQ can now send without a pending inbound message; the other channels still
-      // need an existing conversation, so they keep the stricter rule.
-      if (payload.action === "send" && channel !== "feishu" && channel !== "qq") throw Error("此渠道需要回复一条已收到的消息");
-      if (payload.action === "send" && payload.conversationKey === undefined
-        && (channel !== "qq" || typeof payload.target !== "string" || !payload.target)) throw Error("请选择会话或填写发送目标");
-      const { text, media, markdown, post, card, message_reference, as_user } = payload;
+      if (channel !== "qq" && (payload.message_reference !== undefined || payload.as_user !== undefined || payload.accountId !== undefined || payload.bot_id !== undefined)) {
+        throw Error("引用、用户操作标记和机器人账号绑定仅适用于 QQ");
+      }
+      // QQ can send without a pending inbound message. Wechat and Feishu are
+      // reply-only and must never regain the old proactive composer path.
+      if (payload.action === "send" && channel !== "qq") throw Error("此渠道需要回复一条已收到的消息");
+      if (payload.action === "send" && payload.conversationKey === undefined) {
+        if (channel !== "qq" || typeof payload.target !== "string" || !payload.target) throw Error("请选择会话或填写发送目标");
+        await validateQqAccount(payload.accountId, payload.bot_id, true);
+      }
+      if (payload.action === "send" && payload.conversationKey !== undefined && channel === "qq") {
+        const conversation = await requireQqConversation(channel, payload.conversationKey);
+        if (payload.accountId !== undefined && payload.accountId !== conversation.accountId) throw Error("所选 QQ 账号与会话不匹配");
+        await validateQqAccount(payload.accountId, payload.bot_id, false);
+      }
+      const { text, media, markdown, post, card, message_reference, as_user, bot_id, accountId } = payload;
       const address = payload.action === "reply" ? { key: payload.key } : { conversationKey: payload.conversationKey };
       const result = await bot<{ response: unknown; sentBy?: { bot_id: string; name: string; app_id: string } }>(channel, {
         action: payload.action, ...address, text, media, markdown, post, card,
         ...(message_reference === undefined ? {} : { message_reference }),
         ...(as_user === undefined ? {} : { as_user }),
+        // QQ binds the send to one account. Forwarding the appId lets the provider
+        // refuse an unknown account instead of falling back to the default bot.
+        ...(channel !== "qq" ? {} : { ...(bot_id === undefined ? {} : { bot_id }), ...(accountId === undefined ? {} : { accountId }) }),
         ...(payload.action === "send" && payload.conversationKey === undefined ? { scene: payload.scene, target: payload.target } : {}),
       });
       return { response: null, ...(result?.sentBy === undefined ? {} : { sentBy: result.sentBy }) };
@@ -218,20 +232,42 @@ async function stickerGroups(): Promise<{ dir: string; groups: StickerGroup[] }>
   return { dir: STICKER_DISPLAY_DIR, groups };
 }
 
+async function requireQqConversation(channel: Channel, conversationKey: string, scene?: "c2c" | "group") {
+  if (channel !== "qq") throw Error("此操作仅适用于 QQ 会话");
+  if (typeof conversationKey !== "string" || conversationKey === "") throw Error("缺少 QQ 会话键");
+  const conversation = await bot<Conversation>("qq", { action: "open_chat", conversationKey });
+  if (!conversation || conversation.channel !== "qq" || conversation.key !== conversationKey) throw Error("QQ 会话来源不一致");
+  if (scene !== undefined && conversation.scene !== scene) throw Error(scene === "group" ? "@ 成员仅适用于 QQ 群聊" : "无效的 QQ 会话场景");
+  return conversation;
+}
+
+async function validateQqAccount(accountId: unknown, botId: unknown, required: boolean): Promise<void> {
+  if (typeof accountId !== "string" || accountId.trim() === "" || typeof botId !== "string" || botId.trim() === "") {
+    if (required) throw Error("请选择一个 QQ 机器人账号后再发送");
+    return;
+  }
+  const listed = await bot<{ accounts: Array<{ accountId: string; botId?: string }> }>("qq", { action: "accounts" });
+  const match = listed.accounts?.find(item => item.accountId === accountId && item.botId === botId);
+  if (!match) throw Error("所选 QQ 机器人账号不存在或账号标识不匹配");
+}
+
 export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> {
-  if (payload.action === "stickers") return stickerGroups();
+  if (payload.action === "stickers") { await requireQqConversation(payload.channel, payload.conversationKey); return stickerGroups(); }
   if (payload.action === "sticker_import") {
+    await requireQqConversation(payload.channel, payload.conversationKey);
     if (!Array.isArray(payload.paths) || payload.paths.length === 0) throw Error("请选择要导入的图片");
     const saved = await importStickers(payload.paths.slice(0, 50));
     if (saved.length === 0) throw Error("没有可导入的图片（支持 gif / png / jpg / webp）");
     return { saved, ...(await stickerGroups()) };
   }
   if (payload.action === "sticker_delete") {
+    await requireQqConversation(payload.channel, payload.conversationKey);
     if (!Array.isArray(payload.paths) || payload.paths.length === 0) throw Error("请选择要删除的表情包");
     const removed = await deleteStickers(payload.paths.slice(0, 200));
     return { removed, ...(await stickerGroups()) };
   }
   if (payload.action === "members") {
+    await requireQqConversation(payload.channel, payload.conversationKey, "group");
     // The roster comes from stored history: QQ exposes no member-list endpoint.
     // Ask the channel for inbound only. Filtering after the fact would still let the
     // bot's own sends fill the window and hide the real speakers.
@@ -239,7 +275,7 @@ export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> 
     return { members: rosterOf(existing, payload.channel) };
   }
   if (payload.action === "rename") {
-    if (typeof payload.conversationKey !== "string" || payload.conversationKey === "") throw Error("缺少会话键");
+    await requireQqConversation(payload.channel, payload.conversationKey);
     const aliases = await writeAlias(payload.conversationKey, typeof payload.label === "string" ? payload.label : "");
     return { aliases };
   }
@@ -258,6 +294,7 @@ export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> 
   }
   if (payload.action === "console_reply") {
     const { conversationKey, key, channel, text, media, message_reference, as_user } = payload;
+    if (channel !== "qq" && (message_reference !== undefined || as_user !== undefined)) throw Error("引用和用户操作标记仅适用于 QQ");
     const existing = await history(channel, { action: "history", channel, conversationKey, limit: 50 });
     if (!key || existing.latestReplyKey !== key && !existing.messages.some(item => item.replyKey === key)) throw Error("该消息不在近期会话记录内，请刷新后再试");
     return dispatch({ action: "reply", channel, key, text, media,

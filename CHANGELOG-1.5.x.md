@@ -3,7 +3,7 @@
 按主题组织，便于排查时快速定位。逐版本流水见 [CHANGES.md](CHANGES.md)。
 
 上游基线：`qqbot@1.4.2`、`connector_hub@1.1.0`（[AAswordman/Operit2](https://github.com/AAswordman/Operit2)）
-本仓库范围：`qqbot 1.4.2 → 1.5.17`、`connector_hub 1.1.0 → 1.2.10`
+本仓库范围：`qqbot 1.4.2 → 1.5.18`、`connector_hub 1.1.0 → 1.2.13`
 许可证：AGPL-3.0
 
 ---
@@ -400,3 +400,6 @@ await Tools.Chat.sendMessage({ ..., turn: { kind: "record_only" } });
 | 无会话不可发 | 机器人与目标用户/群尚无会话时无法主动发送，需先有入站消息 |
 | 回落仍可能 | 目标 openid 从未被任何机器人收到时，`selectByTarget` 仍回退默认机器人；此时 `sentBy` 会显示实际使用的账号 |
 | 商店校验 | 设备端包文件名、manifest 版本、Release 资产必须三者一致，否则提交报 `Bad state` |
+
+| v1.0.22 | connector_hub 1.2.12（QQ 专属隔离） |
+| v1.0.23 | qqbot-1.5.18 + connector_hub-1.2.13（表情包删除加固 / 账号绑定 / 飞书发送限制） |

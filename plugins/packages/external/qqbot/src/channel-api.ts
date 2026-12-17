@@ -83,6 +83,8 @@ export interface ConversationHistory { conversation: ChannelConversation; messag
 export interface ChannelSubscription { conversationKey: string; since: number }
 /** One bot account as a console needs to present it. */
 export interface ChannelAccount {
+  /** Stable internal bot id required when addressing an explicit target. */
+  botId: string;
   accountId: string;
   name: string;
   configured: boolean;
@@ -129,8 +131,8 @@ export type ChannelRequest =
    * A key wins when both are present: it carries the owning account and scene.
    * bot_id overrides automatic routing when the caller already knows the account.
    */
-  | ({ action: "send"; conversationKey: string; bot_id?: string } & Partial<SendTarget> & ReplyFields)
-  | ({ action: "send"; conversationKey?: undefined; bot_id?: string } & SendTarget & ReplyFields);
+  | ({ action: "send"; conversationKey: string; bot_id?: string; accountId?: string } & Partial<SendTarget> & ReplyFields)
+  | ({ action: "send"; conversationKey?: undefined; bot_id?: string; accountId?: string } & SendTarget & ReplyFields);
 
 export interface ChannelConfiguration {
   capture: boolean;

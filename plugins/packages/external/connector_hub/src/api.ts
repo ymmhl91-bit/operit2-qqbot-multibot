@@ -43,6 +43,10 @@ export interface SendFields {
    * operator line from its own; the platform payload never contains it.
    */
   as_user?: boolean;
+  /** QQ account identity selected by the console; never forwarded to other channels. */
+  accountId?: string;
+  /** QQ provider bot id used to bind an explicit-target send to one bot. */
+  bot_id?: string;
 }
 export type RouteRequest = { channel: Channel } & (
   | { action: "status" | "conversations" }
@@ -55,12 +59,13 @@ export type RouteRequest = { channel: Channel } & (
   | ({ action: "reply"; key: string } & SendFields)
   /** Sends to an existing conversation without needing a pending inbound message. */
   | ({ action: "send"; conversationKey: string } & SendFields)
-  /** Sends to an explicit target; only channels that accept openids support this. */
-  | ({ action: "send"; conversationKey?: undefined; scene: "c2c" | "group"; target: string } & SendFields)
+  /** Sends to an explicit target; only QQ accepts this form and it must name an account. */
+  | ({ action: "send"; conversationKey?: undefined; scene: "c2c" | "group"; target: string; accountId: string; bot_id: string } & SendFields)
   | { action: "configure"; capture: boolean; conversationIds: string[] | null; channelOnlyWhenNoAuto: boolean }
 );
 /** One bot account under a channel; channels without account support report none. */
 export interface ConnectorAccount {
+  botId?: string;
   accountId: string; name: string;
   service: "ready" | "connecting" | "stopped" | "error";
   configured: boolean; listenerEnabled: boolean; autoReplyEnabled: boolean;

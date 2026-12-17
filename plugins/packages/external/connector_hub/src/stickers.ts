@@ -57,10 +57,32 @@ export async function importStickers(sources: string[]): Promise<string[]> {
 }
 
 /** Deletes the named sticker files; unknown paths are ignored. */
+/**
+ * Returns a canonical path only for a direct child of the sticker directory.
+ * We deliberately reject dot segments instead of normalising them permissively:
+ * the request must name one of the files that was just enumerated.
+ */
+function directStickerPath(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0) return null;
+  const prefix = `${STICKER_DIR}/`;
+  if (!value.startsWith(prefix)) return null;
+  const relative = value.slice(prefix.length);
+  if (!relative || relative.includes("/") || relative.includes("\\") || relative === "." || relative === ".." || relative.includes("..")) return null;
+  if (!isStickerFile(relative)) return null;
+  return `${STICKER_DIR}/${relative}`;
+}
+
+/**
+ * Deletes only files returned by the current directory enumeration.  Checking
+ * membership in that allow-list is important: a string-prefix check alone can
+ * be bypassed with parent segments or a nested path that the host resolves.
+ */
 export async function deleteStickers(paths: string[]): Promise<number> {
+  const allowed = new Set(await listStickers());
   let removed = 0;
-  for (const path of paths) {
-    if (!path.startsWith(`${STICKER_DIR}/`)) continue;
+  for (const requested of paths) {
+    const path = directStickerPath(requested);
+    if (path === null || !allowed.has(path)) continue;
     try { await Tools.Files.deleteFile(path, false); removed++; } catch { /* already gone */ }
   }
   return removed;

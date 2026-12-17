@@ -938,9 +938,19 @@ class QQBotHub {
       return owner.channel(request) as Promise<ChannelResponses[ChannelRequest["action"]]>;
     }
     if (request.action === "send") {
-      // A conversation key was already routed above, so this is the explicit-target
-      // path: resolve the account that actually received the openid, otherwise the
-      // send would use another bot's token and QQ would answer 11255.
+      // A console picks the account it wants to speak as. An appId selector is
+      // checked strictly: a missing or disabled account must fail instead of
+      // silently falling back to the default bot, which would send with the wrong
+      // token and make QQ answer 11255.
+      if (request.accountId !== undefined) {
+        const chosen = this.config.bots.find(item => item.appId === request.accountId);
+        if (!chosen) throw Error(`找不到指定的 QQ 账号：${request.accountId}`);
+        const owner = this.runtime(chosen);
+        try { return await owner.channel(request) as ChannelResponses[ChannelRequest["action"]]; }
+        catch (error) { throw this.explainSendError(error, owner, true, request.target); }
+      }
+      // Otherwise resolve the account that actually received the openid, so the
+      // send does not use another bot's token.
       const owner = request.bot_id === undefined ? await this.selectByTarget(request.target) : this.select(request.bot_id);
       try { return await owner.channel(request) as ChannelResponses[ChannelRequest["action"]]; }
       catch (error) { throw this.explainSendError(error, owner, request.bot_id !== undefined, request.target); }
@@ -956,7 +966,7 @@ class QQBotHub {
         const status = this.runtime(bot).status();
         const directEnabled = status.autoReply.config.c2cEnabled;
         const groupMode = status.autoReply.config.groupEnabled ? status.autoReply.config.groupReplyMode : "off" as const;
-        return { accountId: bot.appId, name: bot.name, configured: status.configured,
+        return { botId: bot.id, accountId: bot.appId, name: bot.name, configured: status.configured,
           listenerEnabled: bot.listenerEnabled, autoReplyEnabled: bot.autoReply.enabled,
           service: status.service.status, directEnabled, groupMode,
           ...(status.service.lastError === "" ? {} : { error: status.service.lastError }),
