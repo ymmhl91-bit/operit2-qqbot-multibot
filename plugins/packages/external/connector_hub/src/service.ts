@@ -179,22 +179,37 @@ export async function dispatch(payload: Request, caller: string): Promise<unknow
       // QQ can send without a pending inbound message. Wechat and Feishu are
       // reply-only and must never regain the old proactive composer path.
       if (payload.action === "send" && channel !== "qq") throw Error("此渠道需要回复一条已收到的消息");
-      if (payload.action === "send" && payload.conversationKey === undefined) {
-        if (channel !== "qq" || typeof payload.target !== "string" || !payload.target) throw Error("请选择会话或填写发送目标");
-        await validateQqAccount(payload.accountId, payload.bot_id, true);
-      }
-      // A QQ send always speaks as the account that owns the conversation. The caller
-      // may omit the selector, so derive it here instead of skipping the check: a
-      // mismatched appId or bot id must fail rather than reach another bot's token.
+      // A QQ send always speaks as one account, and that account is always forwarded:
+      // validating it and then dropping it would let the provider fall back to the
+      // default bot whenever it does not expose an internal bot id.
       let sendingAccount: string | undefined;
+      let botVerified = false;
+      if (channel === "qq" && payload.action === "send" && payload.conversationKey === undefined) {
+        if (typeof payload.target !== "string" || !payload.target) throw Error("请选择会话或填写发送目标");
+        botVerified = await validateQqAccount(payload.accountId, payload.bot_id, true);
+        sendingAccount = payload.accountId;
+      }
+      // A conversation send derives the owner from the conversation itself. The caller
+      // may omit the selector, so deriving it here keeps the check from being skipped.
       if (channel === "qq" && payload.action === "send" && payload.conversationKey !== undefined) {
         const conversation = await requireQqConversation(channel, payload.conversationKey);
         if (payload.accountId !== undefined && payload.accountId !== conversation.accountId) throw Error("所选 QQ 账号与会话不匹配");
         sendingAccount = conversation.accountId;
-        await validateQqAccount(sendingAccount, payload.bot_id, true);
+        botVerified = await validateQqAccount(sendingAccount, payload.bot_id, true);
+      }
+      // A quote reply routes by its reply key, so the account fields are not needed for
+      // routing. They must still be checked: an operator could otherwise quote a message
+      // in one bot's chat while the request names another bot.
+      if (channel === "qq" && payload.action === "reply") {
+        const owner = qqAccountOfReplyKey(payload.key);
+        if (owner !== null) {
+          if (payload.accountId !== undefined && payload.accountId !== owner) throw Error("所选 QQ 账号与会话不匹配");
+          if (payload.bot_id !== undefined || payload.accountId !== undefined) botVerified = await validateQqAccount(owner, payload.bot_id, true);
+          sendingAccount = owner;
+        }
       }
       const { text, media, markdown, post, card, message_reference, as_user, bot_id } = payload;
-      const accountId = payload.action === "send" && channel === "qq" ? sendingAccount : undefined;
+      const accountId = channel === "qq" ? sendingAccount : undefined;
       const address = payload.action === "reply" ? { key: payload.key } : { conversationKey: payload.conversationKey };
       const result = await bot<{ response: unknown; sentBy?: { bot_id: string; name: string; app_id: string } }>(channel, {
         action: payload.action, ...address, text, media, markdown, post, card,
@@ -202,7 +217,7 @@ export async function dispatch(payload: Request, caller: string): Promise<unknow
         ...(as_user === undefined ? {} : { as_user }),
         // QQ binds the send to one account. Forwarding the appId lets the provider
         // refuse an unknown account instead of falling back to the default bot.
-        ...(channel !== "qq" ? {} : { ...(bot_id === undefined ? {} : { bot_id }), ...(accountId === undefined ? {} : { accountId }) }),
+        ...(channel !== "qq" ? {} : { ...(bot_id === undefined || !botVerified ? {} : { bot_id }), ...(accountId === undefined ? {} : { accountId }) }),
         ...(payload.action === "send" && payload.conversationKey === undefined ? { scene: payload.scene, target: payload.target } : {}),
       });
       return { response: null, ...(result?.sentBy === undefined ? {} : { sentBy: result.sentBy }) };
@@ -238,6 +253,21 @@ async function stickerGroups(): Promise<{ dir: string; groups: StickerGroup[] }>
   return { dir: STICKER_DISPLAY_DIR, groups };
 }
 
+/**
+ * Reads the account that owns a QQ reply key.
+ *
+ * `replyKey()` builds QQ keys as `channel:accountId:scene:conversationId:messageId`
+ * with each part percent-encoded, so the owning appId is available without another
+ * round trip to the provider.
+ */
+function qqAccountOfReplyKey(key: unknown): string | null {
+  if (typeof key !== "string" || key === "") return null;
+  const parts = key.split(":");
+  if (parts.length < 5 || parts[0] !== "qq") return null;
+  try { const account = decodeURIComponent(parts[1]!); return account === "" ? null : account; }
+  catch { return null; }
+}
+
 async function requireQqConversation(channel: Channel, conversationKey: string, scene?: "c2c" | "group") {
   if (channel !== "qq") throw Error("此操作仅适用于 QQ 会话");
   if (typeof conversationKey !== "string" || conversationKey === "") throw Error("缺少 QQ 会话键");
@@ -255,17 +285,21 @@ async function requireQqConversation(channel: Channel, conversationKey: string, 
  * Never fall back to a default account: sending with the wrong token makes QQ answer
  * 11255 and the operator sees a silent failure.
  */
-async function validateQqAccount(accountId: unknown, botId: unknown, required: boolean): Promise<void> {
+async function validateQqAccount(accountId: unknown, botId: unknown, required: boolean): Promise<boolean> {
   if (typeof accountId !== "string" || accountId.trim() === "") {
     if (required) throw Error("请选择一个 QQ 机器人账号后再发送");
-    return;
+    return false;
   }
   const listed = await bot<{ accounts: Array<{ accountId: string; botId?: string }> }>("qq", { action: "accounts" });
   const match = listed.accounts?.find(item => item.accountId === accountId);
   if (!match) throw Error("所选 QQ 机器人账号不存在");
-  if (typeof botId === "string" && botId !== "" && match.botId !== undefined && match.botId !== botId) {
-    throw Error("所选 QQ 机器人账号标识不匹配");
-  }
+  if (typeof botId !== "string" || botId === "") return false;
+  // A supplied bot id must be confirmable. A provider that reports none cannot prove the
+  // id belongs to this account, and forwarding it unverified could route the message to
+  // another bot, so the request is refused instead.
+  if (match.botId === undefined) throw Error("所选 QQ 机器人账号标识无法校验");
+  if (match.botId !== botId) throw Error("所选 QQ 机器人账号标识不匹配");
+  return true;
 }
 
 export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> {
@@ -310,13 +344,28 @@ export async function consoleRequest(payload: ConsoleRequest): Promise<unknown> 
     return bot<ManagementStatus>(channel, command);
   }
   if (payload.action === "console_reply") {
-    const { conversationKey, key, channel, text, media, message_reference, as_user } = payload;
-    if (channel !== "qq" && (message_reference !== undefined || as_user !== undefined)) throw Error("引用和用户操作标记仅适用于 QQ");
+    const { conversationKey, key, channel, text, media, message_reference, as_user, accountId, bot_id } = payload;
+    if (channel !== "qq" && (message_reference !== undefined || as_user !== undefined || accountId !== undefined || bot_id !== undefined)) {
+      throw Error("引用、用户操作标记和机器人账号绑定仅适用于 QQ");
+    }
     const existing = await history(channel, { action: "history", channel, conversationKey, limit: 50 });
     if (!key || existing.latestReplyKey !== key && !existing.messages.some(item => item.replyKey === key)) throw Error("该消息不在近期会话记录内，请刷新后再试");
+    // The reply key alone decides which bot answers, so a request naming another
+    // account would still send. Check the operator's choice against the conversation
+    // owner here and forward it, instead of silently dropping the fields.
+    let ownerAccount = accountId;
+    let replyBotVerified = false;
+    if (channel === "qq") {
+      const owner = existing.conversation.accountId;
+      if (accountId !== undefined && accountId !== owner) throw Error("所选 QQ 账号与会话不匹配");
+      ownerAccount = owner;
+      replyBotVerified = await validateQqAccount(owner, bot_id, true);
+    }
     return dispatch({ action: "reply", channel, key, text, media,
       ...(message_reference === undefined ? {} : { message_reference }),
-      ...(as_user === undefined ? {} : { as_user }) }, PACKAGE);
+      ...(as_user === undefined ? {} : { as_user }),
+      ...(ownerAccount === undefined ? {} : { accountId: ownerAccount }),
+      ...(bot_id === undefined || !replyBotVerified ? {} : { bot_id }) }, PACKAGE);
   }
   return dispatch(payload, PACKAGE);
 }

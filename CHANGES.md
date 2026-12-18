@@ -280,7 +280,19 @@
 
 QQ Gateway 协议、消息收发、Waifu 依赖、附件、引用、channel.v1 其余语义、installation_scope: device。
 
-## plugins/packages/external/connector_hub（1.1.0 -> 1.2.14）
+## plugins/packages/external/connector_hub（1.1.0 -> 1.2.15）
+
+### 1.2.15
+
+- 修 1.2.14 的 2 处账号透传问题（市场审核指出）
+  - 「发到其他目标」校验了 `accountId` 却没传给 QQ 服务。依赖未提供 `bot_id` 时会缺账号标识，
+    可能失败或落到默认机器人。现在校验通过的账号一定随目标转发
+  - 引用回复会丢弃界面传入的 `accountId` / `bot_id`。现在转发前按会话归属核对，
+    不匹配直接拒绝，并把账号一并传给 QQ 服务
+  - `validateQqAccount` 改为返回「bot id 是否可校验」：provider 不报内部标识时不再转发未经确认的
+    `bot_id`，而是明确拒绝
+- tests/reply-account.test.js（新增）: 显式目标透传账号 / 会话推导账号 / 引用回复拒外来账号 / 引用回复透传账号 / 拒不可校验 bot id
+- manifest.json: 版本 1.2.15
 
 ### 1.2.14
 
